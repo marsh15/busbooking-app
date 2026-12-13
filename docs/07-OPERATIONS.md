@@ -6,7 +6,11 @@ The demo runs on a $0 stack: Vercel serves the static React frontend, Render run
 
 Required production values: `DATABASE_URL` (TiDB connection string with TLS), `FRONTEND_ORIGIN` (the Vercel origin), a 32+ character `JWT_SECRET`, and `PUBLIC_REGISTRATION=false` so the deployed demo only issues private demo sessions. `OPENAI_API_KEY` is optional; without it, natural-language search uses the deterministic parser.
 
-Startup order is deliberate: validate environment, connect, apply checked-in migrations (`RUN_MIGRATIONS_ON_START`, plus the Render `preDeployCommand`), run the idempotent rolling seed, clean up expired demo accounts, and only then listen. A failed migration or seed crashes the boot; the API never serves traffic against a stale schema. `/api/health` is process liveness, `/api/ready` verifies database connectivity and is the Render health check path.
+Startup order is deliberate: validate environment, bind the port, connect, apply checked-in migrations when `RUN_MIGRATIONS_ON_START` is true (on Render it is false: free instances have no pre-deploy step, so the build runs `npm run db:deploy` instead, and wakes from sleep skip the slow Prisma CLI spawn), run the idempotent rolling seed, clean up expired demo accounts, and only then serve traffic. Until boot completes, every endpoint except `/api/health` answers `503 STARTING`, so a slow boot is visible instead of a hung connection. A failed migration or seed logs `server_start_failed` and exits; the API never serves traffic against a stale schema. Boot logs `database_connected`, `migrations_applied`, `demo_data_ready` and `server_started` with durations. `/api/health` is process liveness, `/api/ready` verifies database connectivity and is the Render health check path.
+
+The Render build must install devDependencies (`npm ci --include=dev`): `NODE_ENV=production` is present at build time, and `prisma`, `tsx` and `typescript` are needed to build and boot. Node is pinned to 22 (`NODE_VERSION`, `engines`).
+
+If the API hangs or answers nothing: open the Render service logs and look for `server_start_failed` (its message names the cause) or a missing `server_started`; check the service is not suspended; confirm in the TiDB Cloud console that the cluster is active and within its free quota; confirm `DATABASE_URL` still carries `sslaccept=strict`.
 
 ## Free-tier limits, stated honestly
 
@@ -18,7 +22,7 @@ Startup order is deliberate: validate environment, connect, apply checked-in mig
 
 - JSON logs include timestamp, request ID, method, path, status, and duration. Domain events are logged with the propagated request ID: `hold_conflict`, `hold_expired_seen`, `hold_released`, `payment_attempt_created`, `payment_response_lost`, `payment_failed`, `booking_confirmed`, `confirmation_reconciled`, `ticket_cancelled`, `demo_session_created`, `demo_cleanup`, and `parser_fallback` (which records only the error name and query length, never the raw search text).
 - `PaymentAttempt` rows left in `RECONCILIATION_REQUIRED` need a human decision; check for them with a query on that status. They carry the hold id, amount, and reason code.
-- The scheduled production monitor checks `/api/ready` every 15 minutes and fails visibly in Actions.
+- The scheduled production monitor checks `/api/ready` every 15 minutes, retrying for about two minutes to cover a cold start, and fails visibly in Actions. It needs the `PRODUCTION_API_URL` secret set to the current Render URL (no trailing slash). GitHub disables scheduled workflows after 60 days without repository activity; re-enable them under Actions when that happens.
 
 ## Backups and restore
 

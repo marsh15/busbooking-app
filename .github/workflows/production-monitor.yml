@@ -7,6 +7,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check API readiness
-        run: curl --fail --retry 3 --max-time 15 "$PRODUCTION_API_URL/api/ready"
+        # A sleeping free-tier instance takes about a minute to boot, and
+        # answers 503 STARTING while migrations and the seed run.
+        run: |
+          test -n "$PRODUCTION_API_URL" || { echo "PRODUCTION_API_URL secret is not set"; exit 1; }
+          curl --fail --show-error --silent --retry 6 --retry-all-errors --retry-delay 10 \
+            --max-time 100 "$PRODUCTION_API_URL/api/ready"
         env:
           PRODUCTION_API_URL: ${{ secrets.PRODUCTION_API_URL }}

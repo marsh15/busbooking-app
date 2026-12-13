@@ -50,7 +50,7 @@ cp frontend/.env.example frontend/.env
 npm ci --prefix backend
 npm ci --prefix frontend
 docker compose up -d
-npm run dev --prefix backend     # applies migrations, seeds 7 rolling days, then listens
+npm run dev --prefix backend     # listens, applies migrations, seeds 7 rolling days, then serves
 npm run dev --prefix frontend
 ```
 

@@ -15,6 +15,17 @@ import { holdsRouter } from './routes/holds.js'
 import { routesRouter } from './routes/routes.js'
 import { errorHandler } from './utils/http.js'
 
+// The server binds its port before migrations and the seed finish, so the
+// platform sees a live process; until boot completes every endpoint except
+// liveness answers 503 STARTING. Off by default so tests use `app` directly.
+let starting = false
+export const setStarting = (value: boolean) => {
+  starting = value
+}
+const startingResponse = {
+  error: { code: 'STARTING', message: 'The demo server is still starting. Please retry shortly.' },
+}
+
 export const app = express()
 if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1)
 
@@ -43,6 +54,11 @@ app.get('/api/health', (_request, response) => {
   })
 })
 
+app.use('/api', (_request, response, next) => {
+  if (starting) return response.status(503).set('Retry-After', '5').json(startingResponse)
+  return next()
+})
+
 app.get('/api/ready', async (_request, response) => {
   try {
     await prisma.$queryRaw`SELECT 1`
@@ -54,8 +70,13 @@ app.get('/api/ready', async (_request, response) => {
   }
 })
 
-app.use('/api/auth', authLimiter, authRouter)
+// Strict limits guard credential and account-creation endpoints only; csrf and
+// me run on every page load and stay under the general API limit. Limiters
+// must be mounted before the router, which ends the request.
+app.use('/api/auth/login', authLimiter)
+app.use('/api/auth/register', authLimiter)
 app.use('/api/auth/demo', demoLimiter)
+app.use('/api/auth', authRouter)
 app.use('/api/routes', routesRouter)
 app.use('/api/buses', busesRouter)
 app.use('/api/holds', holdsRouter)

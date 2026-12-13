@@ -1,4 +1,4 @@
-import { app } from './app.js'
+import { app, setStarting } from './app.js'
 import { connectDatabase, disconnectDatabase } from './data/prisma.js'
 import { seedDemoData } from './data/seed.js'
 import { applyMigrations } from './data/migrate.js'
@@ -8,23 +8,30 @@ import { logger } from './config/logger.js'
 
 async function start() {
   const environment = validateEnvironment()
+  // Bind first so the host sees the port open, but answer 503 STARTING until
+  // migrations and the idempotent rolling seed complete. A boot failure still
+  // exits the process; the API never serves traffic against a stale schema.
+  setStarting(true)
+  const server = app.listen(environment.PORT, '0.0.0.0', () =>
+    logger.info('server_listening', { port: environment.PORT }),
+  )
+  const shutdown = () => server.close(() => void disconnectDatabase().finally(() => process.exit(0)))
+  process.once('SIGINT', shutdown)
+  process.once('SIGTERM', shutdown)
+
+  const bootStarted = Date.now()
   await connectDatabase()
-  // Migrations and the idempotent rolling seed must complete before the API
-  // accepts traffic. Any failure here crashes startup on purpose.
+  logger.info('database_connected', { durationMs: Date.now() - bootStarted })
   if (environment.RUN_MIGRATIONS_ON_START) {
     await applyMigrations()
-    logger.info('migrations_applied')
+    logger.info('migrations_applied', { durationMs: Date.now() - bootStarted })
   }
   const seedStarted = Date.now()
   await seedDemoData()
   logger.info('demo_data_ready', { durationMs: Date.now() - seedStarted })
   await cleanupExpiredDemoData()
-  const server = app.listen(environment.PORT, '0.0.0.0', () =>
-    logger.info('server_started', { port: environment.PORT }),
-  )
-  const shutdown = () => server.close(() => void disconnectDatabase().finally(() => process.exit(0)))
-  process.once('SIGINT', shutdown)
-  process.once('SIGTERM', shutdown)
+  setStarting(false)
+  logger.info('server_started', { port: environment.PORT, bootMs: Date.now() - bootStarted })
 }
 
 start().catch((error) => {
