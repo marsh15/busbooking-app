@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '../data/prisma.js'
 import { routeDto, tripDto, tripInclude } from '../data/dto.js'
 import type { SearchFilters } from '../types.js'
+import { istDate, istTime } from '../utils/ist.js'
 
 const normalise = (value?: string) => value?.trim().toLowerCase()
 
@@ -28,7 +29,15 @@ export async function searchTrips(filters: SearchFilters) {
     evening: { departureTime: { gte: '17:00', lt: '20:00' } },
     night: { departureTime: { gte: '20:00' } },
   }
-  const where: Prisma.TripWhereInput = {
+  // Departed trips can no longer be held, so never offer them: past dates are
+  // excluded, and today's list drops departures at or before the IST clock.
+  const now = new Date()
+  const today = new Date(`${istDate(now)}T00:00:00.000Z`)
+  const notDeparted: Prisma.TripWhereInput = {
+    travelDate: { gte: today },
+    NOT: { travelDate: today, departureTime: { lte: istTime(now) } },
+  }
+  const filterWhere: Prisma.TripWhereInput = {
     ...(filters.routeId ? { routeId: filters.routeId } : {}),
     ...(filters.travelDate ? { travelDate: new Date(`${filters.travelDate}T00:00:00.000Z`) } : {}),
     ...(filters.maxPrice ? { fare: { lte: filters.maxPrice } } : {}),
@@ -38,6 +47,7 @@ export async function searchTrips(filters: SearchFilters) {
       : {}),
     ...(filters.departure ? departure[filters.departure] : {}),
   }
+  const where: Prisma.TripWhereInput = { AND: [filterWhere, notDeparted] }
   const page = filters.page ?? 1
   const pageSize = filters.pageSize ?? 10
   const orderBy: Prisma.TripOrderByWithRelationInput =

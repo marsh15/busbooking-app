@@ -4,7 +4,8 @@ import argon2 from 'argon2'
 // supertest v7 no longer exports TestAgent; derive it from the factory.
 type Agent = ReturnType<typeof request.agent>
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { app } from './app.js'
+import { app, setStarting } from './app.js'
+import { istDate } from './utils/ist.js'
 import { prisma } from './data/prisma.js'
 import { seedDemoData } from './data/seed.js'
 import { parseSearchFallback } from './services/ai-parser.js'
@@ -206,6 +207,52 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
       .query({ tripId: trips.body.data[0].id })
       .expect(200)
     expect(detail.body.data.seats[0]).toMatchObject({ number: '1A', status: 'AVAILABLE' })
+  })
+
+  it('hides departed trips from search results', async () => {
+    const route = await prisma.route.findFirstOrThrow({ orderBy: { id: 'asc' } })
+    const base = {
+      routeId: route.id,
+      busId: (await prisma.bus.findFirstOrThrow()).id,
+      arrivalTime: '13:30',
+      durationMinutes: 360,
+      fare: 500,
+      policyId: (await prisma.cancellationPolicy.findFirstOrThrow()).id,
+    }
+    const today = new Date(`${istDate()}T00:00:00.000Z`)
+    const departed = await Promise.all([
+      prisma.trip.create({
+        data: { ...base, travelDate: new Date('2020-01-01T00:00:00.000Z'), departureTime: '07:30' },
+      }),
+      // 00:00 IST today has always departed by the time the search runs.
+      prisma.trip.create({ data: { ...base, travelDate: today, departureTime: '00:00' } }),
+    ])
+    try {
+      const all = await request(app).get('/api/buses').query({ routeId: route.id, pageSize: 50 }).expect(200)
+      const ids = all.body.data.map((trip: { id: string }) => trip.id)
+      for (const trip of departed) expect(ids).not.toContain(trip.id)
+      expect(all.body.data.some((trip: { travelDate: string }) => trip.travelDate === seedDate)).toBe(true)
+      const past = await request(app)
+        .get('/api/buses')
+        .query({ routeId: route.id, travelDate: '2020-01-01' })
+        .expect(200)
+      expect(past.body.data).toEqual([])
+    } finally {
+      await prisma.trip.deleteMany({ where: { id: { in: departed.map((trip) => trip.id) } } })
+    }
+  })
+
+  it('answers 503 STARTING until boot completes, keeping liveness up', async () => {
+    setStarting(true)
+    try {
+      await request(app).get('/api/health').expect(200)
+      const ready = await request(app).get('/api/ready').expect(503)
+      expect(ready.body.error.code).toBe('STARTING')
+      await request(app).get('/api/routes/search').expect(503)
+    } finally {
+      setStarting(false)
+    }
+    await request(app).get('/api/ready').expect(200)
   })
 
   it('rejects malformed search and pagination input', async () => {

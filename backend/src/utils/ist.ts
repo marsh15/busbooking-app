@@ -1,8 +1,13 @@
 const KOLKATA_OFFSET_MINUTES = 330
 
+/** Calendar date in Asia/Kolkata, independent of the host's time zone. */
 export function istDate(date = new Date()): string {
-  const shifted = new Date(date.getTime() + (date.getTimezoneOffset() + KOLKATA_OFFSET_MINUTES) * 60_000)
-  return shifted.toISOString().slice(0, 10)
+  return new Date(date.getTime() + KOLKATA_OFFSET_MINUTES * 60_000).toISOString().slice(0, 10)
+}
+
+/** Wall-clock time in Asia/Kolkata as HH:MM, matching Trip.departureTime. */
+export function istTime(date = new Date()): string {
+  return new Date(date.getTime() + KOLKATA_OFFSET_MINUTES * 60_000).toISOString().slice(11, 16)
 }
 
 export function addDays(date: string, days: number): string {
@@ -23,13 +28,4 @@ export function hasDeparted(
   now = Date.now(),
 ): boolean {
   return departureInstant(trip) <= now
-}
-
-export function isCancellationOpen(trip: {
-  travelDate: string
-  departureTime: string
-  cancellationCutoffMinutes: number
-}) {
-  const departure = new Date(`${trip.travelDate}T${trip.departureTime}:00+05:30`).getTime()
-  return Date.now() < departure - trip.cancellationCutoffMinutes * 60_000
 }

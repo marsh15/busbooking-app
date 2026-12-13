@@ -3,13 +3,19 @@ services:
     name: voyagebus-api
     runtime: node
     rootDir: backend
-    buildCommand: npm ci && npm run db:generate && npm run typecheck
-    preDeployCommand: npm run db:deploy
+    plan: free
+    # NODE_ENV=production is also set during the build, which makes npm skip
+    # devDependencies; prisma, tsx and typescript are needed to build and boot.
+    # Free instances have no pre-deploy step, so migrations run at the end of
+    # the build. Each wake from sleep then skips the slow Prisma CLI spawn.
+    buildCommand: npm ci --include=dev && npm run db:generate && npm run typecheck && npm run db:deploy
     startCommand: npm start
     healthCheckPath: /api/ready
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: "22"
       - key: FRONTEND_ORIGIN
         sync: false
       - key: JWT_SECRET
@@ -23,6 +29,6 @@ services:
       - key: LOG_LEVEL
         value: info
       - key: RUN_MIGRATIONS_ON_START
-        value: "true"
+        value: "false"
       - key: PUBLIC_REGISTRATION
         value: "false"
