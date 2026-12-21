@@ -102,7 +102,15 @@ export async function seedDemoData(seedDate = process.env.SEED_DATE || istDate()
     (_, day) => new Date(`${addDays(seedDate, day)}T00:00:00.000Z`),
   )
   const staleTrips = await prisma.trip.findMany({
-    where: { isDemo: true, travelDate: { notIn: currentDates }, bookings: { none: {} } },
+    // A trip referenced by any booking or hold (even an expired or released
+    // one) cannot be deleted under the foreign keys; deleting it would fail
+    // every boot. Keep it until demo cleanup removes the referencing rows.
+    where: {
+      isDemo: true,
+      travelDate: { notIn: currentDates },
+      bookings: { none: {} },
+      holds: { none: {} },
+    },
     select: { id: true },
   })
   if (staleTrips.length) {

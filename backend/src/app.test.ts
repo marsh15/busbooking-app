@@ -169,6 +169,19 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
     expect(decoded.exp * 1000).toBeLessThanOrEqual(user.demoExpiresAt!.getTime() + 5_000)
   })
 
+  it('rolls the seed forward past a trip with an unbooked hold', async () => {
+    const owner = await signedInAgent('seed-hold@example.com')
+    const trip = await firstTrip()
+    const hold = await createHold(owner.agent, owner.csrf, trip.id, ['1A'])
+    try {
+      await seedDemoData('2030-01-11')
+      expect(await prisma.trip.count({ where: { travelDate: trip.travelDate } })).toBe(1)
+      expect(await prisma.seat.count({ where: { tripId: trip.id, holdId: hold.id } })).toBe(1)
+    } finally {
+      await seedDemoData(seedDate)
+    }
+  })
+
   it('reruns the seed without duplicates or resetting seat state', async () => {
     const owner = await signedInAgent('seed-preserve@example.com')
     const trip = await firstTrip()
