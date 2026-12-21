@@ -36,5 +36,8 @@ async function start() {
 
 start().catch((error) => {
   logger.error('server_start_failed', { error: error instanceof Error ? error.message : String(error) })
+  // Exit even if disconnecting hangs on a broken pool, so the host restarts
+  // the process instead of leaving it answering 503 STARTING indefinitely.
+  setTimeout(() => process.exit(1), 5_000).unref()
   void disconnectDatabase().finally(() => process.exit(1))
 })
