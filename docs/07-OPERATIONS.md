@@ -16,7 +16,7 @@ If the API hangs or answers nothing: open the Render service logs and look for `
 
 - Render's free web service sleeps after 15 minutes without traffic and takes roughly a minute to wake. The frontend polls `/api/ready` within a bounded window (kept under Vercel's 120-second proxied-request limit) and shows a "starting the demo" screen with a manual retry while the API wakes.
 - TiDB Cloud Starter's free automatic backups retain one day. Do not assume longer retention without a separately verified workflow.
-- Demo sessions are rate-limited per IP (8 per 15 minutes), and expired demo accounts lose access when their session token expires.
+- Demo sessions are rate-limited per visitor IP (8 per 15 minutes; Vercel forwards the visitor address), with a 10x backstop per connecting address in case that header is forged. Expired demo accounts lose access when their session token expires.
 
 ## Monitoring
 
