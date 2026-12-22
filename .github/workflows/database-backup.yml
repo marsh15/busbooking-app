@@ -2,25 +2,44 @@ name: Database backup
 on:
   schedule: [{ cron: "30 20 * * *" }]
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   backup:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_HOST: ${{ secrets.DATABASE_HOST }}
+      DATABASE_USER: ${{ secrets.DATABASE_USER }}
+      DATABASE_NAME: ${{ secrets.DATABASE_NAME }}
+      MYSQL_PWD: ${{ secrets.DATABASE_PASSWORD }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
     steps:
+      - name: Validate backup configuration
+        run: |
+          for name in DATABASE_HOST DATABASE_USER DATABASE_NAME MYSQL_PWD BACKUP_PASSPHRASE; do
+            test -n "${!name}" || { echo "::error::$name is not set"; exit 1; }
+          done
       - name: Install MySQL client
         run: sudo apt-get update && sudo apt-get install -y mysql-client
-      - name: Validate backup configuration
-        run: test -n "$DATABASE_HOST" && test -n "$DATABASE_USER" && test -n "$DATABASE_PASSWORD" && test -n "$DATABASE_NAME"
-        env:
-          DATABASE_HOST: ${{ secrets.DATABASE_HOST }}
-          DATABASE_USER: ${{ secrets.DATABASE_USER }}
-          DATABASE_PASSWORD: ${{ secrets.DATABASE_PASSWORD }}
-          DATABASE_NAME: ${{ secrets.DATABASE_NAME }}
       - name: Export database
-        run: mysqldump --ssl-mode=REQUIRED --single-transaction --set-gtid-purged=OFF -h "$DATABASE_HOST" -u "$DATABASE_USER" -p"$DATABASE_PASSWORD" "$DATABASE_NAME" | gzip > smartbus.sql.gz
-        env:
-          DATABASE_HOST: ${{ secrets.DATABASE_HOST }}
-          DATABASE_USER: ${{ secrets.DATABASE_USER }}
-          DATABASE_PASSWORD: ${{ secrets.DATABASE_PASSWORD }}
-          DATABASE_NAME: ${{ secrets.DATABASE_NAME }}
+        # No --single-transaction: it uses savepoints in a way TiDB rejects,
+        # which used to end the dump inside its first table.
+        run: |
+          mysqldump --ssl-mode=REQUIRED --skip-lock-tables --no-tablespaces --set-gtid-purged=OFF \
+            -h "$DATABASE_HOST" -u "$DATABASE_USER" "$DATABASE_NAME" > backup.sql
+          tail -n 1 backup.sql | grep -q '^-- Dump completed' || { echo "::error::The dump is incomplete"; exit 1; }
+      - name: Encrypt
+        # Anyone signed in to GitHub can download artifacts of a public
+        # repository, and this file contains traveller names.
+        run: |
+          gzip -c backup.sql > backup.sql.gz
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:BACKUP_PASSPHRASE \
+            -in backup.sql.gz -out voyagebus.sql.gz.enc
+          rm backup.sql backup.sql.gz
       - uses: actions/upload-artifact@v4
-        with: { name: "smartbus-backup-${{ github.run_id }}", path: smartbus.sql.gz, retention-days: 14 }
+        with:
+          name: voyagebus-backup-${{ github.run_id }}
+          path: voyagebus.sql.gz.enc
+          retention-days: 14
+          if-no-files-found: error

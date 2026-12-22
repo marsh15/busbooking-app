@@ -20,9 +20,20 @@ const adapter = new PrismaMariaDb({
   password: decodeURIComponent(databaseUrl.password),
   database: decodeURIComponent(databaseUrl.pathname.slice(1)),
   ssl: useTls,
+  // The driver gives up on a new connection after 1s by default, which a
+  // cross-region TLS handshake to a waking cloud database can exceed.
+  connectTimeout: 10_000,
+  acquireTimeout: 20_000,
 })
 
-export const prisma = globalForPrisma.prisma ?? new PrismaClient({ adapter })
+export const prisma =
+  globalForPrisma.prisma ??
+  new PrismaClient({
+    adapter,
+    // Prisma allows 2s to start a transaction and 5s to finish it. A waking or
+    // cross-region database needs more for a multi-seat checkout.
+    transactionOptions: { maxWait: 10_000, timeout: 20_000 },
+  })
 
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma
 

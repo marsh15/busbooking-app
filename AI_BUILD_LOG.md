@@ -22,6 +22,19 @@ This log records the AI assistance actually used for the holds, checkout, and ca
 - **A hold that silently never got created.** The checkout page acquired the hold from a mount effect whose cleanup canceled the pending call when React Query re-rendered the component during mount notifications. The frontend test rendered an empty page and `client.hold` was never called; the acquisition now runs as an uncancellable microtask (`frontend/src/pages/Checkout.tsx`).
 - **Smaller catches:** the supertest `TestAgent` export no longer exists in v7 (typecheck), and a mock without a `policy` field crashed the checkout render (unit test). Both were fixed in the same session that introduced them.
 
+## Later audit: mistakes that had reached production
+
+A full audit in December 2026 found defects the earlier passes and their green CI had missed. The application bugs now have regression tests.
+
+- **Deep links returned 404 on Vercel.** `vercel.json` had no fallback to `index.html`, so refreshing checkout lost the page. The e2e suite ran on the dev server, which answers every path; it now runs on the production build behind `vercel.json`'s own rules.
+- **The search assistant rejected first-time visitors.** That one client call never fetched a CSRF token. The HTTP client now adds it to every mutation.
+- **"₹1,200" was read as ₹1.** The page's own example used a comma the parser did not handle.
+- **OpenAI answers were never read.** The code used `output_text`, which exists only in OpenAI's SDKs, so every call fell back.
+- **Search and My bookings returned a 500 when the database stalled for two seconds.** Both wrapped two independent reads in a transaction, and Prisma stops waiting to start one after 2s by default. They are now plain reads, and real transactions get longer limits (`backend/src/data/prisma.ts`).
+- **Backups reported success while incomplete.** `mysqldump` failed inside a pipe without `pipefail`.
+- **A test that could not fail.** "Closes cancellation near departure" built a trip without seats and skipped its own assertions.
+- **The stored group status was removed.** The lock and the retry loop described above both existed only to keep it in step with the tickets.
+
 ## Boundaries verified instead of assumed
 
 - `prisma migrate dev` refuses to run non-interactively in this environment. The release therefore uses `prisma migrate diff --from-config-datasource --to-schema ... --script` plus `migrate deploy`, which is also how the checked-in migrations were produced and applied. Migration SQL was reviewed by hand before applying (enum widening, JSON columns, `UPDATE ... JOIN` backfill, and foreign keys were checked against TiDB behavior).

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { client } from '../lib/api'
+import { getApiCode } from '../lib/errors'
 import type { TripCard } from '../types'
 import { Armchair, ArrowRight, BusFront, Clock3, Snowflake, Wifi } from 'lucide-react'
 
@@ -14,7 +15,6 @@ export function SearchPage() {
     queryKey: ['route', source, destination],
     queryFn: () => client.route(source, destination),
     enabled: Boolean(source && destination),
-    retry: false,
   })
   const page = Math.max(1, Number(params.get('page')) || 1)
   const trips = useQuery({
@@ -22,7 +22,7 @@ export function SearchPage() {
     queryFn: () =>
       client.tripsPage({
         routeId: route.data?.id,
-        travelDate: date,
+        travelDate: date || undefined,
         maxPrice: params.get('maxPrice') || undefined,
         isAc: params.get('isAc') || undefined,
         busType: params.get('busType') || undefined,
@@ -41,6 +41,23 @@ export function SearchPage() {
     setParams(next)
   }
   const setPage = (nextPage: number) => update('page', String(nextPage))
+  const clearFilters = () => setParams({ source, destination, ...(date ? { date } : {}) })
+
+  if (!source || !destination)
+    return (
+      <main id="main-content" className="page-shell">
+        <div className="empty-state">
+          <h1>Where are you heading?</h1>
+          <p>Choose an origin and a destination to see buses.</p>
+          <Link className="primary inline" to="/">
+            Start a search
+          </Link>
+        </div>
+      </main>
+    )
+
+  const failure = route.error ?? trips.error
+  const unknownRoute = getApiCode(failure) === 'ROUTE_NOT_FOUND'
   return (
     <main id="main-content" className="page-shell">
       <div className="crumb">
@@ -115,7 +132,7 @@ export function SearchPage() {
               <option value="1600">Up to ₹1,600</option>
             </select>
           </label>
-          <button className="link-button" onClick={() => setParams({ source, destination, date })}>
+          <button className="link-button" onClick={clearFilters}>
             Clear filters
           </button>
         </aside>
@@ -127,20 +144,32 @@ export function SearchPage() {
               <div className="skeleton card-skeleton" />
             </>
           )}
-          {(route.isError || trips.isError) && (
+          {failure && (
             <div className="empty-state">
-              <h2>We couldn't load this route.</h2>
-              <p>Try one of the popular corridors or adjust your search.</p>
-              <Link className="primary inline" to="/">
-                Back to search
-              </Link>
+              <h2>{unknownRoute ? 'We don’t run this route yet.' : 'We couldn’t load these buses.'}</h2>
+              {unknownRoute ? (
+                <>
+                  <p>Try one of the popular corridors or adjust your search.</p>
+                  <Link className="primary inline" to="/">
+                    Back to search
+                  </Link>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void (route.isError ? route.refetch() : trips.refetch())}
+                >
+                  Try again
+                </button>
+              )}
             </div>
           )}
           {trips.data?.data.length === 0 && (
             <div className="empty-state">
               <h2>No buses found for these filters.</h2>
               <p>Try a different time, price, or travel date.</p>
-              <button className="primary" onClick={() => setParams({ source, destination, date })}>
+              <button className="primary" onClick={clearFilters}>
                 Clear filters
               </button>
             </div>
@@ -197,7 +226,7 @@ function TripCardView({ trip }: { trip: TripCard }) {
         </span>
         <span className="amenity-row">
           {trip.isAc && <Snowflake aria-label="Air conditioned" />}
-          {trip.amenities.includes('WiFi') && <Wifi aria-label="Wi-Fi" />}
+          {trip.amenities.includes('Wi-Fi') && <Wifi aria-label="Wi-Fi" />}
           {trip.amenities.slice(0, 2).join(' · ')}
         </span>
       </div>

@@ -5,23 +5,6 @@ export const authSchema = z.object({
   email: z.string().trim().email(),
   password: z.string().min(8).max(128),
 })
-export const bookingSchema = z.object({
-  tripId: z.string().min(1),
-  passengers: z
-    .array(
-      z.object({
-        seatNumber: z.string().regex(/^\d[A-D]$/),
-        name: z.string().trim().min(2).max(60),
-        age: z.coerce.number().int().min(1).max(120),
-      }),
-    )
-    .min(1)
-    .max(6)
-    .refine(
-      (passengers) => new Set(passengers.map((passenger) => passenger.seatNumber)).size === passengers.length,
-      'Choose different seats for each passenger.',
-    ),
-})
 export const aiSearchSchema = z.object({ query: z.string().trim().min(2).max(220) })
 export const holdSchema = z.object({
   tripId: z.string().min(1),
@@ -55,10 +38,8 @@ export const paginationSchema = z.object({
 export const tripSearchSchema = paginationSchema.extend({
   pageSize: positiveInt(50).default(10),
   routeId: z.string().uuid().optional(),
-  travelDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
+  // Checks the calendar too: 2026-02-31 is rejected here, not by the database.
+  travelDate: z.iso.date().optional(),
   maxPrice: z.coerce.number().positive().finite().optional(),
   isAc: z
     .enum(['true', 'false'])

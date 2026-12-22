@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import request from 'supertest'
 import argon2 from 'argon2'
 
@@ -5,7 +6,7 @@ import argon2 from 'argon2'
 type Agent = ReturnType<typeof request.agent>
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { app, setStarting } from './app.js'
-import { istDate } from './utils/ist.js'
+import { istDate, istTime } from './utils/ist.js'
 import { prisma } from './data/prisma.js'
 import { seedDemoData } from './data/seed.js'
 import { parseSearchFallback } from './services/ai-parser.js'
@@ -269,10 +270,61 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
   })
 
   it('rejects malformed search and pagination input', async () => {
-    await request(app).get('/api/buses').query({ travelDate: 'not-a-date' }).expect(422)
+    for (const travelDate of ['not-a-date', '2026-13-45', '2026-02-31'])
+      await request(app).get('/api/buses').query({ travelDate }).expect(422)
     await request(app).get('/api/buses').query({ maxPrice: 'free' }).expect(422)
     const owner = await signedInAgent('pagination@example.com')
     await owner.agent.get('/api/bookings/me').query({ page: -1 }).expect(422)
+  })
+
+  it('waits out a short database stall instead of failing search and My bookings', async () => {
+    const { agent } = await signedInAgent('stall@example.com')
+    // Occupy all ten pooled connections for longer than Prisma's default 2s
+    // limit on starting a transaction, and let them start before the requests.
+    const stall = Promise.all(Array.from({ length: 10 }, () => prisma.$queryRaw`SELECT SLEEP(4)`))
+    await sleep(1_000)
+    const [trips, bookings] = await Promise.all([
+      request(app).get('/api/buses?page=1&pageSize=6'),
+      agent.get('/api/bookings/me'),
+      stall,
+    ])
+    expect([trips.status, bookings.status]).toEqual([200, 200])
+  })
+
+  it('lists trips in departure order, with each trip on exactly one page', async () => {
+    const pages = await Promise.all(
+      [1, 2, 3].map((page) =>
+        request(app).get('/api/buses').query({ travelDate: seedDate, sort: 'departure', page, pageSize: 4 }),
+      ),
+    )
+    const trips = pages.flatMap((page) => page.body.data as Array<{ id: string; departureTime: string }>)
+    expect(new Set(trips.map((trip) => trip.id)).size).toBe(12)
+    const times = trips.map((trip) => trip.departureTime)
+    expect(times).toEqual([...times].sort())
+  })
+
+  it('keeps one CSRF token per browser, so a second tab does not break the first', async () => {
+    const browser = request.agent(app)
+    const firstTab = (await browser.get('/api/auth/csrf')).body.data.token
+    const secondTab = (await browser.get('/api/auth/csrf')).body.data.token
+    expect(secondTab).toBe(firstTab)
+    const forged = await request(app).get('/api/auth/csrf').set('Cookie', 'voyagebus_csrf=guessable')
+    expect(forged.body.data.token).toMatch(/^[0-9a-f]{48}$/)
+  })
+
+  it('tells the UI whether registration is open', async () => {
+    const config = await request(app).get('/api/auth/config').expect(200)
+    expect(config.body.data).toEqual({ registrationEnabled: true })
+  })
+
+  it('requires an idempotency key to confirm', async () => {
+    const owner = await signedInAgent('no-key@example.com')
+    const response = await owner.agent
+      .post('/api/checkouts/confirm')
+      .set('x-csrf-token', owner.csrf)
+      .send({ holdId: 'any', passengers: [{ name: 'No Key', age: 30 }] })
+      .expect(400)
+    expect(response.body.error.code).toBe('IDEMPOTENCY_KEY_REQUIRED')
   })
 
   it('rejects the removed direct booking path in favour of holds + checkout', async () => {
@@ -359,11 +411,13 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
       .set('x-csrf-token', stranger.csrf)
       .send({ tripId: trip.id, seatNumbers: ['6A'] })
       .expect(409)
-    await owner.agent
-      .delete(`/api/holds/${replaced.body.data.id}`)
-      .set('x-csrf-token', owner.csrf)
-      .send()
-      .expect(204)
+    // Repeating a release is harmless, so a retried request never errors.
+    for (let repeat = 0; repeat < 2; repeat += 1)
+      await owner.agent
+        .delete(`/api/holds/${replaced.body.data.id}`)
+        .set('x-csrf-token', owner.csrf)
+        .send()
+        .expect(204)
     expect(
       (
         await prisma.seat.findUniqueOrThrow({
@@ -532,33 +586,72 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
     expect(await prisma.bookingGroup.count({ where: { holdId: hold.id } })).toBe(1)
   })
 
+  async function expireHold(holdId: string) {
+    const past = new Date(Date.now() - 1_000)
+    await prisma.seatHold.update({ where: { id: holdId }, data: { expiresAt: past } })
+    await prisma.seat.updateMany({ where: { holdId }, data: { holdExpiresAt: past } })
+  }
+
   it('issues no ticket and flags reconciliation when simulated success arrives after expiry', async () => {
     const owner = await signedInAgent('late-success@example.com')
     const trip = await firstTrip()
     const hold = await createHold(owner.agent, owner.csrf, trip.id, ['6B'])
-    const past = new Date(Date.now() - 1_000)
-    await prisma.seatHold.update({ where: { id: hold.id }, data: { expiresAt: past } })
-    await prisma.seat.updateMany({ where: { holdId: hold.id }, data: { holdExpiresAt: past } })
+    const passengers = [{ name: 'Late Rider', age: 50 }]
+    const key = idKey('late')
+    const pending = await confirm(owner.agent, owner.csrf, hold.id, passengers, key, 'lost').expect(202)
+    await expireHold(hold.id)
 
-    const late = await confirm(
-      owner.agent,
-      owner.csrf,
-      hold.id,
-      [{ name: 'Late Rider', age: 50 }],
-      idKey('late'),
-    )
-    expect(late.status).toBe(409)
-    expect(late.body.error.code).toBe('HOLD_EXPIRED')
-    const attempt = await prisma.paymentAttempt.findFirstOrThrow({ where: { holdId: hold.id } })
-    expect(attempt.status).toBe('RECONCILIATION_REQUIRED')
+    // The poll, a second poll and a same-key retry all report one settled state.
+    const attemptUrl = `/api/checkouts/attempts/${pending.body.data.attempt.id}`
+    for (const response of [
+      await owner.agent.get(attemptUrl).expect(200),
+      await owner.agent.get(attemptUrl).expect(200),
+      await confirm(owner.agent, owner.csrf, hold.id, passengers, key).expect(202),
+    ]) {
+      expect(response.body.data.attempt.status).toBe('RECONCILIATION_REQUIRED')
+      expect(response.body.data.booking).toBeUndefined()
+    }
     expect(await prisma.bookingGroup.count({ where: { holdId: hold.id } })).toBe(0)
-    expect(
-      (
-        await prisma.seat.findUniqueOrThrow({
-          where: { tripId_seatNumber: { tripId: trip.id, seatNumber: '6B' } },
-        })
-      ).status,
-    ).toBe('HELD')
+    expect(await prisma.seat.count({ where: { tripId: trip.id, status: 'BOOKED' } })).toBe(0)
+  })
+
+  it('never starts a payment for an expired hold or a wrong passenger count', async () => {
+    const owner = await signedInAgent('no-charge@example.com')
+    const trip = await firstTrip()
+    const hold = await createHold(owner.agent, owner.csrf, trip.id, ['6B', '6C'])
+    const one = [{ name: 'Only Rider', age: 50 }]
+    const mismatch = await confirm(owner.agent, owner.csrf, hold.id, one, idKey('count')).expect(409)
+    expect(mismatch.body.error.code).toBe('PASSENGER_COUNT_MISMATCH')
+
+    await expireHold(hold.id)
+    const two = [...one, { name: 'Other Rider', age: 51 }]
+    const expired = await confirm(owner.agent, owner.csrf, hold.id, two, idKey('expired')).expect(409)
+    expect(expired.body.error.code).toBe('HOLD_EXPIRED')
+    expect(await prisma.paymentAttempt.count({ where: { holdId: hold.id } })).toBe(0)
+  })
+
+  it('does not pay twice when booked seats are confirmed again with a fresh key', async () => {
+    const owner = await signedInAgent('fresh-key@example.com')
+    const trip = await firstTrip()
+    const hold = await createHold(owner.agent, owner.csrf, trip.id, ['1D'])
+    const rider = { name: 'Fresh Rider', age: 28 }
+    const first = await confirm(owner.agent, owner.csrf, hold.id, [rider], idKey('one')).expect(200)
+    const edited = [{ ...rider, name: 'Edited Rider' }]
+    const second = await confirm(owner.agent, owner.csrf, hold.id, edited, idKey('two')).expect(200)
+    expect(second.body.data.booking.pnr).toBe(first.body.data.booking.pnr)
+    expect(await prisma.paymentAttempt.count({ where: { holdId: hold.id } })).toBe(1)
+  })
+
+  it('settles a declined payment through the status poll instead of leaving it pending', async () => {
+    const owner = await signedInAgent('poll-declined@example.com')
+    const trip = await firstTrip()
+    const hold = await createHold(owner.agent, owner.csrf, trip.id, ['4D'])
+    const rider = [{ name: 'Polled Rider', age: 41 }]
+    const pending = await confirm(owner.agent, owner.csrf, hold.id, rider, idKey('poll'), 'lost').expect(202)
+    const { id } = pending.body.data.attempt
+    await prisma.paymentAttempt.update({ where: { id }, data: { providerScenario: 'failure' } })
+    const polled = await owner.agent.get(`/api/checkouts/attempts/${id}`).expect(200)
+    expect(polled.body.data.attempt.status).toBe('FAILED')
   })
 
   it('persists a group and supports partial then final cancellation', async () => {
@@ -660,10 +753,13 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
       },
     })
 
-    const quote = await owner.agent.get(`/api/bookings/${ticketId}/cancellation-quote`).expect(200)
-    expect(quote.body.data.policy.version).toBe(snapshot.version)
-    expect(quote.body.data.policy.rules).toEqual(snapshot.rules)
-    await prisma.cancellationPolicy.deleteMany({ where: { version: 99 } })
+    try {
+      const quote = await owner.agent.get(`/api/bookings/${ticketId}/cancellation-quote`).expect(200)
+      expect(quote.body.data.policy.version).toBe(snapshot.version)
+      expect(quote.body.data.policy.rules).toEqual(snapshot.rules)
+    } finally {
+      await prisma.cancellationPolicy.deleteMany({ where: { version: 99 } })
+    }
   })
 
   it('cancels two different tickets concurrently and lands on the right final group status', async () => {
@@ -689,7 +785,8 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
     const group = await prisma.bookingGroup.findUniqueOrThrow({
       where: { id: created.body.data.booking.id },
     })
-    expect(group.status).toBe('CANCELLED')
+    const booking = await owner.agent.get(`/api/bookings/group/${group.id}`).expect(200)
+    expect(booking.body.data.status).toBe('CANCELLED')
     const seats = await prisma.seat.findMany({
       where: { tripId: trip.id, seatNumber: { in: ['2C', '2D'] } },
     })
@@ -703,30 +800,27 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
 
   it('closes cancellation near departure with an honest reason', async () => {
     const owner = await signedInAgent('closing@example.com')
-    const policy = await prisma.cancellationPolicy.findFirstOrThrow()
+    // Every policy closes at least three hours out, so this trip is inside the window.
+    const soon = new Date(Date.now() + 30 * 60_000)
     const trip = await prisma.trip.create({
       data: {
         routeId: (await prisma.route.findFirstOrThrow()).id,
         busId: (await prisma.bus.findFirstOrThrow()).id,
-        policyId: policy.id,
-        travelDate: new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`),
-        departureTime: '23:50',
+        policyId: (await prisma.cancellationPolicy.findFirstOrThrow()).id,
+        travelDate: new Date(`${istDate(soon)}T00:00:00.000Z`),
+        departureTime: istTime(soon),
         arrivalTime: '23:55',
         durationMinutes: 5,
         fare: 400,
+        seats: { create: { seatNumber: '1A', deck: 1, row: 1, column: 1 } },
       },
     })
-    const soon = new Date(Date.now() + 30 * 60_000)
-    await prisma.trip.update({ where: { id: trip.id }, data: { travelDate: soon } })
-    const hold = await owner.agent
-      .post('/api/holds')
-      .set('x-csrf-token', owner.csrf)
-      .send({ tripId: trip.id, seatNumbers: ['1A'] })
-    if (hold.status === 201) {
+    try {
+      const hold = await createHold(owner.agent, owner.csrf, trip.id, ['1A'])
       const created = await confirm(
         owner.agent,
         owner.csrf,
-        hold.body.data.id,
+        hold.id,
         [{ name: 'Closing Rider', age: 33 }],
         idKey('closing'),
       ).expect(200)
@@ -734,15 +828,22 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
       const quote = await owner.agent.get(`/api/bookings/${ticketId}/cancellation-quote`).expect(200)
       expect(quote.body.data.eligible).toBe(false)
       expect(quote.body.data.reason).toContain('closed')
-      await owner.agent
+      const refused = await owner.agent
         .patch(`/api/bookings/${ticketId}/cancel`)
         .set('x-csrf-token', owner.csrf)
         .send()
         .expect(409)
+      expect(refused.body.error.code).toBe('CANCELLATION_CLOSED')
+      expect(await prisma.seat.count({ where: { tripId: trip.id, status: 'BOOKED' } })).toBe(1)
+    } finally {
+      const ofTrip = { where: { tripId: trip.id } }
+      await prisma.paymentAttempt.deleteMany({ where: { hold: { tripId: trip.id } } })
+      await prisma.booking.deleteMany(ofTrip)
+      await prisma.bookingGroup.deleteMany({ where: { hold: { tripId: trip.id } } })
+      await prisma.seat.deleteMany(ofTrip)
+      await prisma.seatHold.deleteMany(ofTrip)
+      await prisma.trip.delete({ where: { id: trip.id } })
     }
-    await prisma.seat.deleteMany({ where: { tripId: trip.id } })
-    await prisma.seatHold.deleteMany({ where: { tripId: trip.id } })
-    await prisma.trip.delete({ where: { id: trip.id } })
   })
 
   it('retrieves the same booking and PNR after reconnecting the database client', async () => {

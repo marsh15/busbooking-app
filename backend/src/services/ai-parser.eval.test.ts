@@ -10,7 +10,9 @@ const dateSemantics = (value: string | null) =>
       ? 'today'
       : value === addDays(istDate(), 1)
         ? 'tomorrow'
-        : 'unexpected'
+        : value === addDays(istDate(), 2)
+          ? 'day after tomorrow'
+          : 'unexpected'
 
 describe(`AI search parsing evaluation corpus (v${corpus.version})`, () => {
   it('extracts the expected fields for every case', () => {

@@ -5,7 +5,7 @@ import heroImage from '../assets/voyagebus-hero.avif'
 import { client } from '../lib/api'
 import type { ParsedSearch } from '../types'
 
-const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
+const istToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
 const popularRoutes = [
   ['Hyderabad', 'Bengaluru'],
   ['Bengaluru', 'Chennai'],
@@ -22,6 +22,8 @@ function toSearch(values: Record<string, string | number | boolean | null>) {
 
 export function HomePage() {
   const navigate = useNavigate()
+  // Read per visit: a tab left open overnight must not search yesterday.
+  const [today] = useState(istToday)
   const [source, setSource] = useState('Hyderabad')
   const [destination, setDestination] = useState('Vijayawada')
   const [date, setDate] = useState(today)
@@ -54,7 +56,7 @@ export function HomePage() {
     setParsed((current) => (current ? { ...current, [key]: value || null } : current))
   }
 
-  function useParsed() {
+  function searchParsed() {
     if (!parsed?.source || !parsed.destination) return
     navigate(
       toSearch({
@@ -192,10 +194,11 @@ export function HomePage() {
           <input
             id="ai-query"
             value={query}
+            maxLength={220}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Where and when would you like to travel?"
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && query.trim()) parser.mutate(query)
+              if (event.key === 'Enter' && query.trim() && !parser.isPending) parser.mutate(query)
             }}
           />
           <button
@@ -209,7 +212,7 @@ export function HomePage() {
         </div>
         {parser.isError && (
           <p className="form-error" role="alert">
-            We could not understand that yet. Try the regular search above.
+            The search assistant is unavailable right now. Try the regular search above.
           </p>
         )}
         {parsed && (
@@ -264,7 +267,11 @@ export function HomePage() {
                 </p>
               ))}
             </div>
-            <button className="primary" disabled={!parsed.source || !parsed.destination} onClick={useParsed}>
+            <button
+              className="primary"
+              disabled={!parsed.source || !parsed.destination}
+              onClick={searchParsed}
+            >
               Show buses
             </button>
           </div>
@@ -284,8 +291,8 @@ export function HomePage() {
           <strong>Flexible plans</strong>
           <span>Cancel one ticket without changing the rest.</span>
         </p>
-        <Link to="/register">
-          Plan your first trip <span aria-hidden="true">→</span>
+        <Link to="/login">
+          Try the demo <span aria-hidden="true">→</span>
         </Link>
       </section>
     </main>

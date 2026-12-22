@@ -1,5 +1,8 @@
 import type { Seat } from '../types'
 
+/** Booked seats and seats another traveller holds cannot be picked. */
+const isBlocked = (seat: Seat) => seat.status === 'BOOKED' || (seat.status === 'HELD' && !seat.heldByYou)
+
 function seatTone(seat: Seat, isSelected: boolean) {
   if (seat.status === 'BOOKED') return 'booked'
   if (seat.status === 'HELD' && !seat.heldByYou) return 'held'
@@ -23,8 +26,7 @@ export function SeatMap({
   onChange: (seats: string[]) => void
 }) {
   function toggle(seat: Seat) {
-    if (seat.status === 'BOOKED') return
-    if (seat.status === 'HELD' && !seat.heldByYou) return
+    if (isBlocked(seat)) return
     if (selected.includes(seat.number)) return onChange(selected.filter((number) => number !== seat.number))
     if (selected.length < 6) onChange([...selected, seat.number])
   }
@@ -65,10 +67,11 @@ export function SeatMap({
             const tone = seatTone(seat, isSelected)
             return (
               <button
+                type="button"
                 key={seat.id}
                 className={`seat column-${seat.column} ${tone}`}
                 onClick={() => toggle(seat)}
-                disabled={seat.status === 'BOOKED' || (seat.status === 'HELD' && !seat.heldByYou)}
+                disabled={isBlocked(seat)}
                 aria-pressed={isSelected}
                 aria-label={seatLabel(seat, isSelected)}
               >

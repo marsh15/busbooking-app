@@ -1,28 +1,45 @@
 import type { Prisma } from '@prisma/client'
 import { parseRules } from '../services/policies.js'
 
-export const tripInclude = {
-  route: { include: { source: true, destination: true } },
-  bus: { include: { operator: true } },
-  policy: { include: { operator: true } },
-  seats: { include: { hold: { select: { userId: true } } } },
+const routeInclude = { include: { source: true, destination: true } } as const
+const busInclude = { include: { operator: true } } as const
+
+/** Search results only need seat availability, not who holds each seat. */
+export const tripCardInclude = {
+  route: routeInclude,
+  bus: busInclude,
+  seats: { select: { status: true, holdExpiresAt: true } },
 } satisfies Prisma.TripInclude
 
-type TripRecord = Prisma.TripGetPayload<{ include: typeof tripInclude }>
+export const tripDetailInclude = {
+  route: routeInclude,
+  bus: busInclude,
+  policy: { include: { operator: true } },
+  seats: {
+    orderBy: [{ row: 'asc' }, { column: 'asc' }],
+    include: { hold: { select: { userId: true } } },
+  },
+} satisfies Prisma.TripInclude
 
-export function cityDto(city: { id: string; name: string }) {
-  return { id: city.id, name: city.name }
-}
+export const bookingGroupInclude = {
+  bookings: {
+    orderBy: { seatNumber: 'asc' },
+    include: { trip: { include: { route: routeInclude, bus: busInclude } } },
+  },
+} satisfies Prisma.BookingGroupInclude
 
-export function routeDto(route: TripRecord['route']) {
-  return { id: route.id, source: cityDto(route.source), destination: cityDto(route.destination) }
-}
+type TripCardRecord = Prisma.TripGetPayload<{ include: typeof tripCardInclude }>
+type TripDetailRecord = Prisma.TripGetPayload<{ include: typeof tripDetailInclude }>
+type BookingGroupRecord = Prisma.BookingGroupGetPayload<{ include: typeof bookingGroupInclude }>
+type SeatState = { status: 'AVAILABLE' | 'HELD' | 'BOOKED'; holdExpiresAt: Date | null }
 
-export function policyDto(policy: TripRecord['policy']) {
+const isoDate = (date: Date) => date.toISOString().slice(0, 10)
+
+export function routeDto(route: TripCardRecord['route']) {
   return {
-    operatorName: policy.operator.name,
-    version: policy.version,
-    rules: parseRules(policy.rules),
+    id: route.id,
+    source: { id: route.source.id, name: route.source.name },
+    destination: { id: route.destination.id, name: route.destination.name },
   }
 }
 
@@ -31,16 +48,12 @@ export function policyDto(policy: TripRecord['policy']) {
  * cleanup job; the authoritative claim still happens through conditional
  * writes in the hold service.
  */
-export function effectiveSeatStatus(
-  seat: { status: string; holdExpiresAt: Date | null },
-  now = Date.now(),
-): 'AVAILABLE' | 'HELD' | 'BOOKED' {
-  if (seat.status === 'HELD' && (!seat.holdExpiresAt || seat.holdExpiresAt.getTime() <= now))
-    return 'AVAILABLE'
-  return seat.status as 'AVAILABLE' | 'HELD' | 'BOOKED'
+export function effectiveSeatStatus(seat: SeatState, now = Date.now()): SeatState['status'] {
+  const holdLapsed = seat.status === 'HELD' && (!seat.holdExpiresAt || seat.holdExpiresAt.getTime() <= now)
+  return holdLapsed ? 'AVAILABLE' : seat.status
 }
 
-export function seatDto(seat: TripRecord['seats'][number], viewerId?: string | null) {
+function seatDto(seat: TripDetailRecord['seats'][number], viewerId?: string) {
   const status = effectiveSeatStatus(seat)
   const heldByYou = status === 'HELD' && !!viewerId && seat.hold?.userId === viewerId
   return {
@@ -54,58 +67,53 @@ export function seatDto(seat: TripRecord['seats'][number], viewerId?: string | n
   }
 }
 
-export function tripDto(trip: TripRecord, viewerId?: string | null) {
+export function tripCardDto(trip: TripCardRecord) {
   return {
     id: trip.id,
+    busId: trip.bus.id,
+    busName: trip.bus.name,
+    operator: trip.bus.operator.name,
     route: routeDto(trip.route),
-    bus: {
-      id: trip.bus.id,
-      name: trip.bus.name,
-      operator: trip.bus.operator.name,
-      isAc: trip.bus.isAc,
-      busType: trip.bus.type,
-      amenities: Array.isArray(trip.bus.amenities) ? trip.bus.amenities : [],
-    },
-    travelDate: trip.travelDate.toISOString().slice(0, 10),
+    travelDate: isoDate(trip.travelDate),
     departureTime: trip.departureTime,
     arrivalTime: trip.arrivalTime,
     durationMinutes: trip.durationMinutes,
     fare: trip.fare.toNumber(),
-    policy: policyDto(trip.policy),
-    seats: trip.seats.map((seat) => seatDto(seat, viewerId)),
-  }
-}
-
-export function tripCardDto(trip: TripRecord) {
-  const value = tripDto(trip)
-  return {
-    id: value.id,
-    busId: value.bus.id,
-    busName: value.bus.name,
-    operator: value.bus.operator,
-    route: value.route,
-    travelDate: value.travelDate,
-    departureTime: value.departureTime,
-    arrivalTime: value.arrivalTime,
-    durationMinutes: value.durationMinutes,
-    fare: value.fare,
     isAc: trip.bus.isAc,
     busType: trip.bus.type,
-    amenities: value.bus.amenities,
+    amenities: Array.isArray(trip.bus.amenities) ? trip.bus.amenities : [],
     availableSeats: trip.seats.filter((seat) => effectiveSeatStatus(seat) === 'AVAILABLE').length,
   }
 }
 
-export type HydratedGroup = Prisma.BookingGroupGetPayload<{
-  include: { bookings: { include: { trip: { include: typeof tripInclude } } } }
-}>
+export function tripDetailDto(trip: TripDetailRecord, viewerId?: string) {
+  return {
+    ...tripCardDto(trip),
+    seats: trip.seats.map((seat) => seatDto(seat, viewerId)),
+    policy: {
+      operatorName: trip.policy.operator.name,
+      version: trip.policy.version,
+      rules: parseRules(trip.policy.rules),
+    },
+  }
+}
 
-export function bookingGroupDto(group: HydratedGroup) {
+/**
+ * Derived from the tickets on every read, never stored: a stored copy has to be
+ * kept in step by every cancellation, including concurrent ones.
+ */
+export function groupStatus(tickets: Array<{ status: 'ACTIVE' | 'CANCELLED' }>) {
+  const active = tickets.filter((ticket) => ticket.status === 'ACTIVE').length
+  if (active === 0) return 'CANCELLED'
+  return active < tickets.length ? 'PARTIALLY_CANCELLED' : 'ACTIVE'
+}
+
+export function bookingGroupDto(group: BookingGroupRecord) {
   return {
     id: group.id,
     pnr: group.pnr,
     userId: group.userId,
-    status: group.status,
+    status: groupStatus(group.bookings),
     createdAt: group.createdAt.toISOString(),
     ...(group.policySnapshot ? { policySnapshot: group.policySnapshot } : {}),
     tickets: group.bookings.map((ticket) => ({
@@ -120,7 +128,17 @@ export function bookingGroupDto(group: HydratedGroup) {
       status: ticket.status,
       ...(ticket.cancelledAt ? { cancelledAt: ticket.cancelledAt.toISOString() } : {}),
       ...(ticket.refundAmount ? { refundAmount: ticket.refundAmount.toNumber() } : {}),
-      trip: tripDto(ticket.trip),
+      trip: {
+        id: ticket.trip.id,
+        route: routeDto(ticket.trip.route),
+        busName: ticket.trip.bus.name,
+        operator: ticket.trip.bus.operator.name,
+        travelDate: isoDate(ticket.trip.travelDate),
+        departureTime: ticket.trip.departureTime,
+        arrivalTime: ticket.trip.arrivalTime,
+        durationMinutes: ticket.trip.durationMinutes,
+        fare: ticket.trip.fare.toNumber(),
+      },
     })),
   }
 }

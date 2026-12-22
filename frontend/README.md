@@ -1,6 +1,6 @@
 # VoyageBus frontend
 
-The VoyageBus client is a React 19/Vite single-page application. URL search parameters own shareable trip filters, TanStack Query owns remote state, React Hook Form and Zod own form validation, and Zustand holds only short-lived session UI state such as the current trip's selected seats.
+The VoyageBus client is a React 19/Vite single-page application. URL search parameters own shareable trip filters, TanStack Query owns remote state, React Hook Form and Zod own form validation, and Zustand holds only the seats picked for the current trip. The signed-in user lives in the query cache (`src/lib/session.ts`); a 401 from any request signs the traveller out.
 
 ## Commands
 
@@ -21,8 +21,9 @@ Set `VITE_API_BASE_URL=/api` for the same-origin local and deployed configuratio
 - `src/pages/Home.tsx` — manual and natural-language trip discovery
 - `src/pages/Search.tsx` — URL-backed filters, pagination, and result states
 - `src/pages/BusDetails.tsx` — authoritative trip detail and accessible seat selection
-- `src/pages/Checkout.tsx` — trip-scoped passenger forms and conflict recovery
-- `src/pages/Bookings.tsx` — confirmation, history, and focus-managed cancellation
-- `src/components/Layout.tsx` — session restoration, responsive navigation, skip link, and footer
+- `src/pages/Checkout.tsx` — acquire a hold, enter travellers, pay, and recover
+- `src/pages/Bookings.tsx` — confirmation, history, and cancellation in a native modal dialog
+- `src/components/Layout.tsx` — responsive navigation, skip link, and footer
+- `src/lib/api.ts` — HTTP client; adds the CSRF token to every mutation
 
 The frontend treats displayed availability as advisory. Booking success always comes from the API transaction.

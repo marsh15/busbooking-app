@@ -169,6 +169,8 @@ model BookingGroup {
   pnr String @unique
   userId String
   holdId String? @unique
+  /// Deprecated: the API derives this from the tickets and never reads or writes it.
+  /// Kept for one release so the previous version still runs during a deploy; drop it next.
   status GroupStatus @default(ACTIVE)
   policySnapshot Json?
   createdAt DateTime @default(now())

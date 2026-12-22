@@ -1,14 +1,15 @@
 import { expect, test } from '@playwright/test'
 
-async function browseToSeats(page: import('@playwright/test').Page) {
+// Tests run in parallel, so each booking test uses a route of its own.
+async function browseToSeats(page: import('@playwright/test').Page, from: string, to: string) {
   await page.goto('/')
-  await page.getByRole('button', { name: /Hyderabad → Bengaluru/ }).click()
+  await page.getByRole('button', { name: `${from} → ${to}` }).click()
   const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
     new Date(Date.now() + 24 * 60 * 60 * 1000),
   )
   await page.getByLabel('Travel date').fill(tomorrow)
   await page.getByRole('button', { name: /Search buses/ }).click()
-  await expect(page.getByRole('heading', { name: /Hyderabad.*Bengaluru/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: `${from} → ${to}` })).toBeVisible()
   await page.getByRole('link', { name: 'View seats' }).first().click()
 }
 
@@ -21,7 +22,7 @@ async function startDemoFromCheckout(page: import('@playwright/test').Page) {
 }
 
 test('browse publicly, start a demo, hold seats, pay, and partially cancel', async ({ page }) => {
-  await browseToSeats(page)
+  await browseToSeats(page, 'Hyderabad', 'Bengaluru')
 
   const available = page.getByRole('button', { name: /Seat .* available/ })
   await available.nth(0).click()
@@ -55,7 +56,7 @@ test('browse publicly, start a demo, hold seats, pay, and partially cancel', asy
 
 test('the booking journey works on a narrow mobile viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await browseToSeats(page)
+  await browseToSeats(page, 'Bengaluru', 'Chennai')
 
   const available = page.getByRole('button', { name: /Seat .* available/ })
   await available.nth(0).click()
@@ -66,4 +67,67 @@ test('the booking journey works on a narrow mobile viewport', async ({ page }) =
   await page.getByRole('button', { name: /Confirm simulated payment/ }).click()
 
   await expect(page.getByRole('heading', { name: 'Your seats are reserved.' })).toBeVisible()
+})
+
+test('a first-time visitor can use the search assistant straight away', async ({ page }) => {
+  await page.goto('/')
+  await page
+    .getByLabel('Describe your trip')
+    .fill('AC sleeper from Hyderabad to Bengaluru tomorrow night under ₹1,200')
+  await page.getByRole('button', { name: 'Review trip' }).click()
+  await expect(page.getByText('Under ₹1200')).toBeVisible()
+  await page.getByRole('button', { name: 'Show buses' }).click()
+  await expect(page.getByRole('heading', { name: /Hyderabad.*Bengaluru/ })).toBeVisible()
+})
+
+test('deep links load, and no page breaks the content security policy', async ({ page }) => {
+  const problems: string[] = []
+  page.on('console', (message) => {
+    if (/Content Security Policy/i.test(message.text())) problems.push(message.text())
+  })
+  page.on('pageerror', (error) => problems.push(error.message))
+
+  await page.goto('/search?source=Kochi&destination=Thiruvananthapuram')
+  await expect(page.getByRole('link', { name: 'View seats' }).first()).toBeVisible()
+  await page.goto('/search')
+  await expect(page.getByRole('heading', { name: 'Where are you heading?' })).toBeVisible()
+  await page.goto('/my-bookings')
+  await expect(page).toHaveURL(/\/login/)
+  await page.goto('/no-such-page')
+  await expect(page.getByText('This stop isn’t on our route.')).toBeVisible()
+  expect(problems).toEqual([])
+})
+
+test('a ticket can be cancelled with the keyboard, and an ended session asks to sign in', async ({
+  page,
+}) => {
+  await browseToSeats(page, 'Kochi', 'Thiruvananthapuram')
+  await page
+    .getByRole('button', { name: /Seat .* available/ })
+    .first()
+    .click()
+  await startDemoFromCheckout(page)
+  await page.getByLabel('Full name').fill('Keyboard Traveller')
+  await page.getByRole('button', { name: /Confirm simulated payment/ }).click()
+  await page.getByRole('link', { name: 'Manage my booking' }).click()
+
+  const opener = page.getByRole('button', { name: /Cancel ticket for seat/ })
+  await opener.press('Enter')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(opener).toBeFocused()
+
+  await opener.press('Enter')
+  const confirm = page.getByRole('button', { name: 'Confirm cancellation' })
+  await expect(confirm).toBeEnabled()
+  await page.getByRole('button', { name: 'Keep ticket' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(confirm).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('CANCELLED', { exact: true })).toBeVisible()
+
+  await page.context().clearCookies()
+  await page.reload()
+  await expect(page).toHaveURL(/\/login/)
 })

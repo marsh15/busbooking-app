@@ -1,25 +1,10 @@
 import { prisma } from '../data/prisma.js'
-import { tripCardDto, tripDto, tripInclude } from '../data/dto.js'
+import { tripDetailDto, tripDetailInclude } from '../data/dto.js'
 import { ApiError } from '../utils/http.js'
 
-export async function getTrip(busId: string, tripId: string, viewerId?: string | null) {
-  const trip = await prisma.trip.findFirst({ where: { id: tripId, busId }, include: tripInclude })
+/** `busId` is only checked when the caller addressed the trip through a bus. */
+export async function getTrip(where: { id: string; busId?: string }, viewerId?: string) {
+  const trip = await prisma.trip.findFirst({ where, include: tripDetailInclude })
   if (!trip) throw new ApiError(404, 'TRIP_NOT_FOUND', 'This bus trip is no longer available.')
-  const value = tripDto(trip, viewerId)
-  return {
-    ...tripCardDto(trip),
-    seats: value.seats,
-    policy: value.policy,
-  }
-}
-
-export async function getTripById(tripId: string, viewerId?: string | null) {
-  const trip = await prisma.trip.findUnique({ where: { id: tripId }, include: tripInclude })
-  if (!trip) throw new ApiError(404, 'TRIP_NOT_FOUND', 'This bus trip is no longer available.')
-  const value = tripDto(trip, viewerId)
-  return {
-    ...tripCardDto(trip),
-    seats: value.seats,
-    policy: value.policy,
-  }
+  return tripDetailDto(trip, viewerId)
 }
