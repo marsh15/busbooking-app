@@ -22,7 +22,7 @@ If the API hangs or answers nothing: open the Render service logs and look for `
 
 - JSON logs include timestamp, request ID, method, path, status, and duration. Domain events are logged with the propagated request ID: `hold_conflict`, `hold_expired_seen`, `hold_released`, `payment_attempt_created`, `payment_response_lost`, `payment_failed`, `booking_confirmed`, `confirmation_reconciled`, `ticket_cancelled`, `demo_session_created`, `demo_cleanup`, and `parser_fallback` (which records only the error name and query length, never the raw search text).
 - `PaymentAttempt` rows left in `RECONCILIATION_REQUIRED` need a human decision; check for them with a query on that status. They carry the hold id, amount, and reason code.
-- The scheduled production monitor checks `/api/ready` every 15 minutes, retrying for about two minutes to cover a cold start, and fails visibly in Actions. It needs the `PRODUCTION_API_URL` secret set to the current Render URL (no trailing slash). GitHub disables scheduled workflows after 60 days without repository activity; re-enable them under Actions when that happens.
+- The scheduled production monitor checks `/api/ready`, retrying for about two minutes to cover a cold start, and fails visibly in Actions; each failed attempt logs its status and reason. It is scheduled every 15 minutes, but GitHub often delays or skips scheduled runs, so expect gaps of several hours. It needs the `PRODUCTION_API_URL` secret set to the current Render URL (no trailing slash). GitHub disables scheduled workflows after 60 days without repository activity; re-enable them under Actions when that happens.
 
 ## Backups and restore
 

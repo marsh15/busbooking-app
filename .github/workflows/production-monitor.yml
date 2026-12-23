@@ -8,10 +8,24 @@ jobs:
     steps:
       - name: Check API readiness
         # A sleeping free-tier instance takes about a minute to boot, and
-        # answers 503 STARTING while migrations and the seed run.
+        # answers 503 STARTING while migrations and the seed run. This loop
+        # replaces curl's own --retry, which follows that response's
+        # Retry-After of 5 seconds and so used up its retries mid-boot.
         run: |
           test -n "$PRODUCTION_API_URL" || { echo "PRODUCTION_API_URL secret is not set"; exit 1; }
-          curl --fail --show-error --silent --retry 6 --retry-all-errors --retry-delay 10 \
-            --max-time 100 "$PRODUCTION_API_URL/api/ready"
+          while [ "$SECONDS" -lt 120 ]; do
+            : > headers; : > body
+            status=$(curl --silent --show-error --max-time 60 --dump-header headers --output body \
+              --write-out '%{http_code}' "$PRODUCTION_API_URL/api/ready") || true
+            if [ "$status" = 200 ]; then
+              echo "Ready after ${SECONDS}s"
+              exit 0
+            fi
+            # Render's own errors name their cause in x-render-routing; ours do in the body.
+            echo "${SECONDS}s: HTTP $status $(grep -i '^x-render-routing' headers | tr -d '\r') $(head -c 200 body)"
+            sleep 10
+          done
+          echo "The API was not ready within two minutes"
+          exit 1
         env:
           PRODUCTION_API_URL: ${{ secrets.PRODUCTION_API_URL }}
