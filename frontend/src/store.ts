@@ -1,24 +1,20 @@
 import { create } from 'zustand'
-import type { User } from './types'
 
-interface AppState {
-  user: User | null
-  authReady: boolean
-  selectedTripId: string | null
-  selectedSeats: string[]
-  setUser: (user: User | null) => void
-  setAuthReady: () => void
-  setTripSelection: (tripId: string, seats: string[]) => void
-  clearTripSelection: () => void
+/** Seats picked on the map, before the server holds them. Everything else lives in the query cache. */
+interface SelectionState {
+  tripId: string | null
+  seats: string[]
+  select: (tripId: string, seats: string[]) => void
+  clear: () => void
 }
 
-export const useAppStore = create<AppState>((set) => ({
-  user: null,
-  authReady: false,
-  selectedTripId: null,
-  selectedSeats: [],
-  setUser: (user) => set({ user }),
-  setAuthReady: () => set({ authReady: true }),
-  setTripSelection: (selectedTripId, selectedSeats) => set({ selectedTripId, selectedSeats }),
-  clearTripSelection: () => set({ selectedTripId: null, selectedSeats: [] }),
+export const useSelection = create<SelectionState>((set) => ({
+  tripId: null,
+  seats: [],
+  select: (tripId, seats) => set({ tripId, seats }),
+  clear: () => set({ tripId: null, seats: [] }),
 }))
+
+const noSeats: string[] = []
+export const useSelectedSeats = (tripId: string) =>
+  useSelection((state) => (state.tripId === tripId ? state.seats : noSeats))

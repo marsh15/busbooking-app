@@ -70,16 +70,16 @@ npm test --prefix frontend                  # unit + policy-independent UI behav
 npm run lint --prefix frontend
 npm run format:check --prefix frontend
 npm run build --prefix frontend
-npm run test:e2e --prefix frontend          # full journey on desktop and a 390px viewport
+npm run test:e2e --prefix frontend          # production build behind vercel.json's routing: full journey, mobile, keyboard, deep links
 ```
 
-The backend integration suite covers hold races with a single winner, multi-seat rollback, expired holds taken over by another user, duplicate and concurrent idempotency keys resolving to one PNR, payment failure and new-key retry, lost responses recovered across a database reconnect, late success flagged for reconciliation, policy window boundaries and rounding, snapshot immutability after an operator re-versions, concurrent cancellation of two tickets in one group, and unauthorized access. To run the same suite against TiDB Cloud, point `DATABASE_URL` at the Starter cluster and rerun `test:integration`.
+The backend integration suite covers hold races with a single winner, multi-seat rollback, expired holds taken over by another user, duplicate and concurrent idempotency keys resolving to one PNR, payment failure and new-key retry, lost responses recovered across a database reconnect, late success flagged for reconciliation, no payment against an ended hold, policy window boundaries and rounding, snapshot immutability after an operator re-versions, concurrent cancellation of two tickets in one group, and unauthorized access. To run the same suite against TiDB Cloud, point `DATABASE_URL` at the Starter cluster and rerun `test:integration`.
 
 CI runs all of the above on every push with a fresh MySQL service container.
 
 ## Deployment
 
-The demo targets a $0 stack: Vercel static frontend, Render free-tier Express API (`render.yaml`), TiDB Cloud Starter database with the spending limit set to zero. `vercel.json` rewrites `/api/*` to the Render service so cookies stay same-origin.
+The demo targets a $0 stack: Vercel static frontend, Render free-tier Express API (`render.yaml`), TiDB Cloud Starter database with the spending limit set to zero. `vercel.json` rewrites `/api/*` to the Render service so cookies stay same-origin, and every other path to the app so deep links survive a refresh.
 
 Honest free-tier limits: Render sleeps after 15 idle minutes and takes roughly a minute to wake (the frontend gate handles this within Vercel's 120-second proxy limit), and TiDB Starter's automatic backups retain one day. Migrations and the rolling seed run at boot before the API accepts traffic. Full runbook: [docs/07-OPERATIONS.md](docs/07-OPERATIONS.md).
 

@@ -82,7 +82,7 @@ export interface ParsedSearch {
   busType: BusType | null
   isAc: boolean | null
   maxPrice: number | null
-  provider: string
+  provider: 'openai' | 'fallback'
   warnings: string[]
 }
 export interface PageInfo {
@@ -99,6 +99,7 @@ export interface SeatHold {
   tripId: string
   state: 'ACTIVE' | 'EXPIRED' | 'CONSUMED' | 'RELEASED'
   expiresAt: string
+  expiresInMs: number
   farePerSeat: number
   seatNumbers: string[]
   trip: {

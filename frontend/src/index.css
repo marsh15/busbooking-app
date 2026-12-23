@@ -946,21 +946,20 @@ footer {
   font-size: 12px;
   font-weight: 750;
 }
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: #102f4599;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  z-index: 5;
-}
 .modal {
-  max-width: 440px;
+  width: min(440px, calc(100% - 40px));
+  margin: auto;
+  padding: 0;
+  border: 0;
   background: #fffdf9;
   border-radius: 16px;
-  padding: 26px;
   box-shadow: 0 20px 60px #102f4577;
+}
+.modal::backdrop {
+  background: #102f4599;
+}
+.modal-body {
+  padding: 26px;
 }
 .modal h2 {
   font-size: 27px;

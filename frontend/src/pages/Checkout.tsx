@@ -1,19 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useForm, useFieldArray, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { client } from '../lib/api'
 import { getApiCode, getApiMessage } from '../lib/errors'
 import { closingWindow, policyWindows } from '../lib/policy'
-import { useAppStore } from '../store'
-import type { CheckoutResult } from '../types'
+import { useSelectedSeats, useSelection } from '../store'
+import type { SeatHold, TripDetail } from '../types'
 
 const valuesSchema = z.object({
   passengers: z.array(
     z.object({
-      name: z.string().trim().min(2, 'Enter the traveller’s full name.'),
+      name: z
+        .string()
+        .trim()
+        .min(2, 'Enter the traveller’s full name.')
+        .max(60, 'Use at most 60 characters.'),
       age: z.coerce
         .number()
         .int('Enter a whole number.')
@@ -24,228 +28,247 @@ const valuesSchema = z.object({
 })
 type CheckoutValues = z.infer<typeof valuesSchema>
 
-const keyFor = (holdId: string) => {
-  const storageKey = `voyage-checkout-key-${holdId}`
-  let key = sessionStorage.getItem(storageKey)
-  if (!key) {
-    key = `ui-${crypto.randomUUID()}`
-    sessionStorage.setItem(storageKey, key)
-  }
+// One key per payment try, kept across a refresh so an interrupted payment
+// resumes instead of paying again.
+const storageKey = (holdId: string) => `voyage-checkout-key-${holdId}`
+const paymentKey = (holdId: string) => {
+  const existing = sessionStorage.getItem(storageKey(holdId))
+  if (existing) return existing
+  const key = `ui-${crypto.randomUUID()}`
+  sessionStorage.setItem(storageKey(holdId), key)
   return key
 }
-const rotateKey = (holdId: string) => {
-  sessionStorage.removeItem(`voyage-checkout-key-${holdId}`)
-}
+const forgetPaymentKey = (holdId: string) => sessionStorage.removeItem(storageKey(holdId))
 
-function useCountdown(expiresAt: string | undefined) {
-  const [remainingMs, setRemainingMs] = useState<number | null>(null)
+/** Milliseconds left until `deadline` (a local timestamp), ticking each second. */
+function useCountdown(deadline: number) {
+  const [now, setNow] = useState(Date.now)
   useEffect(() => {
-    if (!expiresAt) return
-    const deadline = new Date(expiresAt).getTime()
-    const tick = () => setRemainingMs(Math.max(deadline - Date.now(), 0))
-    tick()
-    const timer = setInterval(tick, 1000)
+    const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [expiresAt])
-  return remainingMs
+  }, [])
+  return Math.max(deadline - now, 0)
 }
 
 const formatClock = (ms: number) => {
-  const totalSeconds = Math.floor(ms / 1000)
+  const totalSeconds = Math.ceil(ms / 1000)
   const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0')
   const seconds = String(totalSeconds % 60).padStart(2, '0')
   return `${minutes}:${seconds}`
 }
 
+/** Every checkout screen that is a message rather than the form. */
+function Notice({ title, children, busy }: { title: string; children: ReactNode; busy?: boolean }) {
+  return (
+    <main id="main-content" className="page">
+      <div className="empty-state" role={busy ? 'status' : undefined}>
+        <h1>{title}</h1>
+        {children}
+      </div>
+    </main>
+  )
+}
+
+function SeatMapLink({ trip, children }: { trip: TripDetail | undefined; children: ReactNode }) {
+  return trip ? (
+    <Link className="primary" to={`/bus/${trip.busId}?tripId=${trip.id}`}>
+      {children}
+    </Link>
+  ) : (
+    <Link className="primary" to="/">
+      Find buses
+    </Link>
+  )
+}
+
+/**
+ * The URL decides the step. Without `?hold=` the selected seats still have to be
+ * held; with it, the server-owned hold is restored, including after a refresh.
+ */
 export function CheckoutPage() {
   const { tripId = '' } = useParams()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const holdId = searchParams.get('hold') ?? undefined
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
-  const clearTripSelection = useAppStore((state) => state.clearTripSelection)
-  const selectedTripId = useAppStore((state) => state.selectedTripId)
-  const storedSeats = useAppStore((state) => state.selectedSeats)
-  const selectedSeats = selectedTripId === tripId ? storedSeats : []
-  const holdCreationStarted = useRef(false)
+  const [searchParams] = useSearchParams()
+  const holdId = searchParams.get('hold')
+  const trip = useQuery({ queryKey: ['checkout-trip', tripId], queryFn: () => client.tripById(tripId) }).data
 
-  // The server acquires every selected seat in one transaction before the
-  // passenger fields appear; the URL then carries the hold id so a refresh
-  // restores the server-owned hold instead of the in-memory selection.
-  const createHold = useMutation({
-    mutationFn: () => client.hold(tripId, selectedSeats),
+  return holdId ? (
+    <HeldCheckout key={holdId} holdId={holdId} trip={trip} />
+  ) : (
+    <AcquireHold tripId={tripId} trip={trip} />
+  )
+}
+
+function AcquireHold({ tripId, trip }: { tripId: string; trip: TripDetail | undefined }) {
+  const [, setSearchParams] = useSearchParams()
+  const queryClient = useQueryClient()
+  const seats = useSelectedSeats(tripId)
+  const { mutate, error } = useMutation({
+    mutationFn: () => client.hold(tripId, seats),
     onSuccess: (hold) => {
+      queryClient.setQueryData(['hold', hold.id], hold)
       setSearchParams({ hold: hold.id }, { replace: true })
     },
   })
 
+  // Ask once: a second hold would replace the first while the page is still
+  // moving to it. The microtask waits for StrictMode's second effect pass, which
+  // would otherwise detach this component from the request's result.
+  const requested = useRef(false)
   useEffect(() => {
-    if (!holdId && selectedSeats.length > 0 && !holdCreationStarted.current) {
-      holdCreationStarted.current = true
-      // Microtask, not a timer: effect cleanups during React Query's mount
-      // notifications must never cancel the hold acquisition.
-      void Promise.resolve().then(() => createHold.mutate())
-    }
-  }, [holdId, selectedSeats.length, createHold])
+    if (requested.current || seats.length === 0) return
+    requested.current = true
+    void Promise.resolve().then(() => mutate())
+  }, [seats.length, mutate])
 
-  const holdQuery = useQuery({
-    queryKey: ['hold', holdId],
-    queryFn: () => client.getHold(holdId!),
-    enabled: !!holdId,
-    refetchInterval: (query) => (query.state.data?.state === 'ACTIVE' ? 15_000 : false),
-  })
+  if (seats.length === 0)
+    return (
+      <Notice title="Choose seats first">
+        <p>Pick the seats you want from the bus page before checkout.</p>
+        <SeatMapLink trip={trip}>Back to the seat map</SeatMapLink>
+      </Notice>
+    )
+  if (error)
+    return (
+      <Notice
+        title={
+          getApiCode(error) === 'SEAT_UNAVAILABLE'
+            ? 'Those seats just went'
+            : 'We couldn’t reserve your seats'
+        }
+      >
+        <p>{getApiMessage(error) ?? 'Check your connection and try again. Nothing was charged.'}</p>
+        <SeatMapLink trip={trip}>Back to the seat map</SeatMapLink>
+      </Notice>
+    )
+  return (
+    <Notice title="Reserving your seats…" busy>
+      <p>Hold on a moment while we hold these seats for you.</p>
+    </Notice>
+  )
+}
+
+function HeldCheckout({ holdId, trip }: { holdId: string; trip: TripDetail | undefined }) {
+  // No polling: only this traveller can change the hold, and the countdown
+  // already knows when it lapses.
+  const holdQuery = useQuery({ queryKey: ['hold', holdId], queryFn: () => client.getHold(holdId) })
   const hold = holdQuery.data
-  const remainingMs = useCountdown(hold?.state === 'ACTIVE' ? hold.expiresAt : undefined)
-  const expired = !!hold && (hold.state === 'EXPIRED' || (hold.state === 'ACTIVE' && remainingMs === 0))
-  const effectiveState = expired ? 'EXPIRED' : hold?.state
 
-  const tripQuery = useQuery({
-    queryKey: ['checkout-trip', tripId],
-    queryFn: () => client.tripById(tripId),
-  })
-  const trip = tripQuery.data
+  if (!hold)
+    return holdQuery.isError ? (
+      <Notice title="We couldn’t open this checkout">
+        <p>{getApiMessage(holdQuery.error) ?? 'Check your connection and try again.'}</p>
+        {getApiCode(holdQuery.error) === 'HOLD_NOT_FOUND' ? (
+          <SeatMapLink trip={trip}>Choose seats again</SeatMapLink>
+        ) : (
+          <button type="button" className="primary" onClick={() => void holdQuery.refetch()}>
+            Try again
+          </button>
+        )}
+      </Notice>
+    ) : (
+      <Notice title="Restoring your seats…" busy>
+        <p>One moment while we find your reservation.</p>
+      </Notice>
+    )
 
-  const seats = useMemo(() => hold?.seatNumbers ?? [], [hold])
+  if (hold.state === 'CONSUMED')
+    return (
+      <Notice title="These seats are booked">
+        <p>Find the tickets in your bookings.</p>
+        <Link className="primary" to="/my-bookings">
+          View my bookings
+        </Link>
+      </Notice>
+    )
+  if (hold.state !== 'ACTIVE') return <HoldEnded trip={trip} />
+
+  // Measured from when the answer arrived, so a wrong device clock cannot make
+  // a fresh hold look expired.
+  return <TravellerForm hold={hold} trip={trip} deadline={holdQuery.dataUpdatedAt + hold.expiresInMs} />
+}
+
+function HoldEnded({ trip }: { trip: TripDetail | undefined }) {
+  return (
+    <Notice title="Your hold on these seats has ended">
+      <p>
+        Seats are held for ten minutes while traveller details are entered. The seats were released and
+        nothing was charged.
+      </p>
+      <SeatMapLink trip={trip}>Choose seats again</SeatMapLink>
+    </Notice>
+  )
+}
+
+function TravellerForm({
+  hold,
+  trip,
+  deadline,
+}: {
+  hold: SeatHold
+  trip: TripDetail | undefined
+  deadline: number
+}) {
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const clearSelection = useSelection((state) => state.clear)
+  const remainingMs = useCountdown(deadline)
+  const seats = hold.seatNumbers
   const form = useForm<CheckoutValues>({
     resolver: zodResolver(valuesSchema) as unknown as Resolver<CheckoutValues>,
-    defaultValues: { passengers: [] },
+    defaultValues: { passengers: seats.map(() => ({ name: '', age: 25 })) },
   })
-  const { fields, replace } = useFieldArray({ control: form.control, name: 'passengers' })
-  useEffect(() => {
-    if (seats.length > 0 && form.getValues('passengers').length !== seats.length) {
-      replace(seats.map(() => ({ name: '', age: 25 })))
-    }
-  }, [seats, form, replace])
-
-  const [attempt, setAttempt] = useState<CheckoutResult | null>(null)
-  const attemptQuery = useQuery({
-    queryKey: ['attempt', attempt?.attempt.id],
-    queryFn: () => client.getAttempt(attempt!.attempt.id),
-    enabled: attempt?.attempt.status === 'PENDING',
-    refetchInterval: 2_000,
-  })
-  // When the poll resolves the attempt, prefer its result over the stale copy.
-  const activeAttempt =
-    attemptQuery.data && attemptQuery.data.attempt.status !== 'PENDING' ? attemptQuery.data : attempt
-  const navigatedAfterPoll = useRef(false)
-  useEffect(() => {
-    if (
-      activeAttempt?.attempt.status === 'SUCCEEDED' &&
-      activeAttempt.booking &&
-      !navigatedAfterPoll.current
-    ) {
-      navigatedAfterPoll.current = true
-      const timer = setTimeout(() => {
-        clearTripSelection()
-        void queryClient.invalidateQueries({ queryKey: ['bookings'] })
-        navigate(`/booking-confirmation/${activeAttempt.booking!.id}`)
-      }, 0)
-      return () => clearTimeout(timer)
-    }
-  }, [activeAttempt, clearTripSelection, queryClient, navigate])
+  const { fields } = useFieldArray({ control: form.control, name: 'passengers' })
 
   const confirmPayment = useMutation({
-    mutationFn: (values: CheckoutValues) => client.confirm(hold!.id, values.passengers, keyFor(hold!.id)),
-    onSuccess: (result) => {
-      setAttempt(result)
-      if (result.attempt.status === 'SUCCEEDED' && result.booking) {
-        clearTripSelection()
-        queryClient.invalidateQueries({ queryKey: ['bookings'] })
-        navigate(`/booking-confirmation/${result.booking.id}`)
-      }
-      if (result.attempt.status === 'FAILED') rotateKey(hold!.id)
+    mutationFn: (values: CheckoutValues) => client.confirm(hold.id, values.passengers, paymentKey(hold.id)),
+    onError: (error) => {
+      // This key belongs to an earlier try with other details; the next press
+      // starts a fresh one. The server never sells the same hold twice.
+      if (getApiCode(error) === 'IDEMPOTENCY_KEY_REUSED') forgetPaymentKey(hold.id)
+      void queryClient.invalidateQueries({ queryKey: ['hold', hold.id] })
     },
   })
-
   const releaseHold = useMutation({
-    mutationFn: () => client.releaseHold(hold!.id),
+    mutationFn: () => client.releaseHold(hold.id),
     onSuccess: () => {
-      clearTripSelection()
-      void queryClient.invalidateQueries({ queryKey: ['trip'] })
+      clearSelection()
       navigate(trip ? `/bus/${trip.busId}?tripId=${trip.id}` : '/')
     },
   })
 
-  if (!holdId && selectedSeats.length === 0)
-    return (
-      <main id="main-content" className="page">
-        <div className="empty-state">
-          <h1>Choose seats first</h1>
-          <p>Pick the seats you want from the bus page before checkout.</p>
-          {trip && (
-            <Link className="primary" to={`/bus/${trip.busId}?tripId=${trip.id}`}>
-              Back to the seat map
-            </Link>
-          )}
-        </div>
-      </main>
-    )
+  // The poll takes over only while the confirm answer is still PENDING, and
+  // stops itself once the payment settles.
+  const confirmed = confirmPayment.data
+  const poll = useQuery({
+    queryKey: ['attempt', confirmed?.attempt.id],
+    queryFn: () => client.getAttempt(confirmed!.attempt.id),
+    enabled: confirmed?.attempt.status === 'PENDING',
+    refetchInterval: (query) =>
+      (query.state.data?.attempt.status ?? 'PENDING') === 'PENDING' ? 2_000 : false,
+  })
+  const result = confirmed?.attempt.status === 'PENDING' ? (poll.data ?? confirmed) : confirmed
+  const status = result?.attempt.status
+  const booking = result?.booking
 
-  if (createHold.isPending || (holdId && !hold && holdQuery.isLoading))
-    return (
-      <main id="main-content" className="page">
-        <div className="empty-state" role="status">
-          <h1>Reserving your seats…</h1>
-          <p>Hold on a moment while we hold these seats for you.</p>
-        </div>
-      </main>
-    )
+  useEffect(() => {
+    // A finished payment never resumes, so the next try needs its own key.
+    if (status && status !== 'PENDING') forgetPaymentKey(hold.id)
+  }, [status, hold.id])
+  useEffect(() => {
+    if (!booking) return
+    clearSelection()
+    queryClient.setQueryData(['booking', booking.id], booking)
+    void queryClient.invalidateQueries({ queryKey: ['bookings'] })
+  }, [booking, clearSelection, queryClient])
 
-  if (createHold.isError)
-    return (
-      <main id="main-content" className="page">
-        <div className="empty-state">
-          <h1>Those seats just went</h1>
-          <p>
-            {getApiMessage(createHold.error) || 'Another traveller is holding them. Please choose again.'}
-          </p>
-          {trip && (
-            <Link className="primary" to={`/bus/${trip.busId}?tripId=${trip.id}`}>
-              Back to the seat map
-            </Link>
-          )}
-        </div>
-      </main>
-    )
+  if (booking) return <Navigate to={`/booking-confirmation/${booking.id}`} replace />
 
-  if (!hold) return null
+  const paying = confirmPayment.isPending || status === 'PENDING'
+  // A payment already in flight decides the outcome, not the clock.
+  if (status === 'RECONCILIATION_REQUIRED' || (remainingMs === 0 && !paying)) return <HoldEnded trip={trip} />
 
-  if (effectiveState === 'EXPIRED' || effectiveState === 'RELEASED')
-    return (
-      <main id="main-content" className="page">
-        <div className="empty-state">
-          <h1>Your hold on these seats has ended</h1>
-          <p>
-            Seats are held for ten minutes while traveller details are entered. That window closed, so the
-            seats were released — nothing was charged.
-          </p>
-          {trip && (
-            <Link className="primary" to={`/bus/${trip.busId}?tripId=${trip.id}`}>
-              Choose seats again
-            </Link>
-          )}
-        </div>
-      </main>
-    )
-
-  if (effectiveState === 'CONSUMED')
-    return (
-      <main id="main-content" className="page">
-        <div className="empty-state">
-          <h1>This hold was already used</h1>
-          <p>These seats have been confirmed. Find the ticket in your bookings.</p>
-          <Link className="primary" to="/my-bookings">
-            View my bookings
-          </Link>
-        </div>
-      </main>
-    )
-
-  const total = hold.farePerSeat * seats.length
-  const expiryImminent = remainingMs !== null && remainingMs <= 60_000 && remainingMs > 0
+  const total = (hold.farePerSeat * seats.length).toLocaleString('en-IN')
   const heldSeats = seats.join(', ')
-  const pending = activeAttempt?.attempt.status === 'PENDING'
-  const failed = activeAttempt?.attempt.status === 'FAILED'
 
   return (
     <main id="main-content" className="page checkout-page">
@@ -259,14 +282,18 @@ export function CheckoutPage() {
           </p>
         </div>
         <div
-          className={`hold-countdown ${expiryImminent ? 'urgent' : ''}`}
+          className={`hold-countdown ${remainingMs <= 60_000 ? 'urgent' : ''}`}
           role="timer"
           aria-label="Time remaining on your seat hold"
         >
           <small>Seats held for</small>
-          <strong aria-live="polite">{remainingMs !== null ? formatClock(remainingMs) : '—:—'}</strong>
+          <strong>{formatClock(remainingMs)}</strong>
         </div>
       </header>
+      {/* Announced once. The ticking timer itself stays silent. */}
+      <p className="sr-only" role="status">
+        {remainingMs <= 60_000 ? 'Less than one minute left on your seat hold.' : ''}
+      </p>
 
       <div className="checkout-grid">
         <form onSubmit={form.handleSubmit((values) => confirmPayment.mutate(values))} noValidate>
@@ -275,64 +302,61 @@ export function CheckoutPage() {
             Seat{seats.length > 1 ? 's' : ''} <strong>{heldSeats}</strong> held for you — one traveller per
             seat.
           </p>
-          {fields.map((field, index) => (
-            <fieldset className="passenger-row" key={field.id}>
-              <legend>Traveller for seat {seats[index]}</legend>
-              <label className="field">
-                <span>Full name</span>
-                <input {...form.register(`passengers.${index}.name`)} autoComplete="name" />
-                {form.formState.errors.passengers?.[index]?.name && (
-                  <small className="form-error">
-                    {form.formState.errors.passengers[index]?.name?.message}
-                  </small>
-                )}
-              </label>
-              <label className="field">
-                <span>Age</span>
-                <input
-                  {...form.register(`passengers.${index}.age`)}
-                  type="number"
-                  min={1}
-                  max={120}
-                  inputMode="numeric"
-                />
-                {form.formState.errors.passengers?.[index]?.age && (
-                  <small className="form-error">
-                    {form.formState.errors.passengers[index]?.age?.message}
-                  </small>
-                )}
-              </label>
-            </fieldset>
-          ))}
+          {fields.map((field, index) => {
+            const errors = form.formState.errors.passengers?.[index]
+            return (
+              <fieldset className="passenger-row" key={field.id} disabled={paying}>
+                <legend>Traveller for seat {seats[index]}</legend>
+                <label className="field">
+                  <span>Full name</span>
+                  <input
+                    {...form.register(`passengers.${index}.name`)}
+                    autoComplete={index === 0 ? 'name' : 'off'}
+                    aria-invalid={!!errors?.name}
+                  />
+                  {errors?.name && <small className="form-error">{errors.name.message}</small>}
+                </label>
+                <label className="field">
+                  <span>Age</span>
+                  <input
+                    {...form.register(`passengers.${index}.age`)}
+                    type="number"
+                    min={1}
+                    max={120}
+                    inputMode="numeric"
+                    aria-invalid={!!errors?.age}
+                  />
+                  {errors?.age && <small className="form-error">{errors.age.message}</small>}
+                </label>
+              </fieldset>
+            )
+          })}
 
-          {failed && (
+          {status === 'FAILED' && (
             <div className="inline-alert" role="alert">
               <strong>The simulated payment was declined.</strong>
-              <p>{activeAttempt?.attempt.message}</p>
+              <p>{result?.attempt.message}</p>
               <p className="muted">Your seats are still held — try the payment again.</p>
             </div>
           )}
-          {confirmPayment.isError && (
+          {(confirmPayment.isError || releaseHold.isError) && (
             <div className="inline-alert" role="alert">
-              <strong>Confirmation did not go through.</strong>
-              <p>{getApiMessage(confirmPayment.error) || 'Please try again in a moment.'}</p>
-              {getApiCode(confirmPayment.error) === 'HOLD_EXPIRED' && trip && (
-                <p>
-                  Your hold expired.{' '}
-                  <Link to={`/bus/${trip.busId}?tripId=${trip.id}`}>Choose seats again</Link>
-                </p>
-              )}
+              <strong>
+                {confirmPayment.isError
+                  ? 'Confirmation did not go through.'
+                  : 'Your seats were not released.'}
+              </strong>
+              <p>
+                {getApiMessage(confirmPayment.error ?? releaseHold.error) ?? 'Please try again in a moment.'}
+              </p>
             </div>
           )}
 
           <div className="checkout-actions">
-            <button
-              className="primary wide"
-              disabled={confirmPayment.isPending || pending || remainingMs === 0}
-            >
-              {pending
+            <button className="primary wide" disabled={paying}>
+              {status === 'PENDING'
                 ? 'Processing payment…'
-                : confirmPayment.isPending
+                : paying
                   ? 'Confirming…'
                   : 'Confirm simulated payment →'}
             </button>
@@ -340,7 +364,7 @@ export function CheckoutPage() {
               type="button"
               className="ghost"
               onClick={() => releaseHold.mutate()}
-              disabled={releaseHold.isPending}
+              disabled={releaseHold.isPending || paying}
             >
               Release seats
             </button>
@@ -357,7 +381,7 @@ export function CheckoutPage() {
             <div>
               <dt>Seats ({seats.length})</dt>
               <dd>
-                {heldSeats} · ₹{hold.farePerSeat} each
+                {heldSeats} · ₹{hold.farePerSeat.toLocaleString('en-IN')} each
               </dd>
             </div>
             <div>

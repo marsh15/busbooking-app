@@ -74,19 +74,14 @@ No shared history was rewritten or force-pushed during this change.
 
 Native npm audits were run against both lockfiles. Compatible lockfile updates
 remove the frontend advisories. Scoped backend overrides select MariaDB 3.5.4
-and MySQL2 3.24.5 to remove the database-driver advisories without downgrading
+and MySQL2 3.27.0 to remove the database-driver advisories without downgrading
 Prisma. MariaDB's upstream advisory describes password disclosure during TLS
 negotiation in the previous driver:
 [GHSA-cqhc-2h57-wpxf](https://github.com/mariadb-corporation/mariadb-connector-nodejs/security/advisories/GHSA-cqhc-2h57-wpxf).
 
-One root advisory remains: `deepmerge-ts` below 8.0.0 can exhaust the stack on
-recursive object graphs. npm reports three high entries through `deepmerge-ts`,
-`@prisma/config`, and `prisma`. Prisma's pinned configuration dependency still
-uses the affected version. The app accepts no externally supplied Prisma
-configuration or recursive object graphs at this boundary. This is deferred
-pending an upstream compatible fix or a tested upgrade, rather than forcing a
-Prisma downgrade or overriding a major dependency without verification.
-Owner review date: 2026-10-09.
+As of 2026-12-22, `npm audit` reports no known vulnerabilities in either
+lockfile. The `deepmerge-ts` advisory deferred earlier is resolved: Prisma's
+configuration package now installs 8.0.2.
 
 Regression tests cover rejection of old JWTs on required and optional auth
 paths, acceptance of ordinary/private demo sessions, login rejection, and

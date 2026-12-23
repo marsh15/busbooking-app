@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { Prisma } from '@prisma/client'
+import { Prisma, type PaymentAttempt, type PaymentAttemptStatus } from '@prisma/client'
 import { prisma } from '../data/prisma.js'
-import { bookingGroupDto, tripInclude } from '../data/dto.js'
+import { inTransaction } from '../data/transaction.js'
+import { hydrateGroup } from './bookings.js'
 import { holdIsValid } from './holds.js'
 import { hasDeparted } from '../utils/ist.js'
 import { ApiError } from '../utils/http.js'
@@ -9,228 +10,218 @@ import { logger } from '../config/logger.js'
 import { mockProvider, ProviderTimeoutError, type ProviderOutcome } from './payments.js'
 import { parseRules } from './policies.js'
 
-const hydratedGroupInclude = { bookings: { include: { trip: { include: tripInclude } } } } as const
-
 export interface PassengerInput {
   name: string
   age: number
 }
 
-export interface AttemptResult {
-  attempt: {
-    id: string
-    status: 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'RECONCILIATION_REQUIRED'
-    amount: number
-    resultCode?: string
-    message: string
-  }
-  booking?: ReturnType<typeof bookingGroupDto>
-}
-
-const messages: Record<AttemptResult['attempt']['status'], string> = {
+const messages: Record<PaymentAttemptStatus, string> = {
   PENDING: 'The simulated payment is still processing. Check back in a moment.',
   SUCCEEDED: 'The simulated payment succeeded.',
   FAILED: 'The simulated payment was declined. No charge occurred — try again with a new payment.',
   RECONCILIATION_REQUIRED:
-    'The simulated payment succeeded too late: the seat hold had already expired, so no ticket was issued and nothing was charged.',
+    'The simulated payment finished after your seat hold ended, so no ticket was issued and nothing was charged.',
 }
 
-async function hydrateGroup(groupId: string) {
-  const group = await prisma.bookingGroup.findUniqueOrThrow({
-    where: { id: groupId },
-    include: hydratedGroupInclude,
-  })
-  return bookingGroupDto(group)
-}
-
-function attemptResult(
-  attempt: { id: string; status: string; amount: Prisma.Decimal; resultCode: string | null },
-  booking?: Awaited<ReturnType<typeof hydrateGroup>>,
-): AttemptResult {
-  const status = attempt.status as AttemptResult['attempt']['status']
-  return {
-    attempt: {
-      id: attempt.id,
-      status,
-      amount: attempt.amount.toNumber(),
-      ...(attempt.resultCode ? { resultCode: attempt.resultCode } : {}),
-      message: messages[status],
-    },
-    ...(booking ? { booking } : {}),
+/** The seats could not be booked after the provider reported success. */
+class SeatsLostError extends Error {
+  constructor(readonly reason: 'hold_expired_before_confirm' | 'seat_claim_lost') {
+    super(reason)
   }
 }
 
 const fingerprintOf = (holdId: string, passengers: PassengerInput[]) =>
   createHash('sha256').update(JSON.stringify({ holdId, passengers })).digest('hex')
 
-async function markReconciled(attemptId: string, requestId: string | undefined, reason: string) {
-  await prisma.paymentAttempt.updateMany({
-    where: { id: attemptId, status: 'PENDING' },
-    data: { status: 'RECONCILIATION_REQUIRED', resultCode: reason },
-  })
-  logger.info('confirmation_reconciled', { requestId, attemptId, reason })
+/** Reads the attempt's current state; the only place results are built. */
+async function attemptResult(attemptId: string) {
+  const attempt = await prisma.paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } })
+  return {
+    attempt: {
+      id: attempt.id,
+      status: attempt.status,
+      amount: attempt.amount.toNumber(),
+      ...(attempt.resultCode ? { resultCode: attempt.resultCode } : {}),
+      message: messages[attempt.status],
+    },
+    ...(attempt.bookingGroupId ? { booking: await hydrateGroup(attempt.bookingGroupId) } : {}),
+  }
+}
+
+/** Moves an attempt out of PENDING. A second caller changes nothing. */
+async function closeAttempt(
+  db: Prisma.TransactionClient,
+  attemptId: string,
+  data: { status: Exclude<PaymentAttemptStatus, 'PENDING'>; resultCode?: string; bookingGroupId?: string },
+) {
+  const closed = await db.paymentAttempt.updateMany({ where: { id: attemptId, status: 'PENDING' }, data })
+  return closed.count === 1
 }
 
 /**
- * Books the hold's seats and records the successful attempt — exactly once.
- * Safety comes from conditional, ordered seat writes plus the unique
+ * Books the hold's seats and records the successful attempt exactly once.
+ * Safety comes from the conditional seat write plus the unique
  * BookingGroup.holdId constraint, not from SERIALIZABLE isolation.
  */
-async function finalizeSuccess(
-  attempt: { id: string; holdId: string; userId: string },
-  passengers: PassengerInput[],
-  requestId: string | undefined,
-): Promise<AttemptResult> {
-  for (let retry = 0; retry < 3; retry += 1) {
-    try {
-      const groupId = await prisma.$transaction(
-        async (tx) => {
-          const hold = await tx.seatHold.findUnique({
-            where: { id: attempt.holdId },
-            include: {
-              seats: { orderBy: { id: 'asc' } },
-              trip: { include: { policy: { include: { operator: true } } } },
-            },
-          })
-          if (!hold || hold.userId !== attempt.userId)
-            throw new ApiError(404, 'HOLD_NOT_FOUND', 'This seat hold no longer exists.')
-
-          // Another confirmation of the same hold already finished: replay it.
-          if (hold.status === 'CONSUMED') {
-            const existing = await tx.bookingGroup.findUnique({ where: { holdId: hold.id } })
-            if (existing) {
-              await tx.paymentAttempt.updateMany({
-                where: { id: attempt.id, status: 'PENDING' },
-                data: { status: 'SUCCEEDED', bookingGroupId: existing.id },
-              })
-              return existing.id
-            }
-          }
-
-          const now = new Date()
-          if (!holdIsValid(hold, now) || hasDeparted(hold.trip, now.getTime())) {
-            // Simulated success arrived after the hold expired (or the trip
-            // departed): no ticket, and the attempt needs manual attention.
-            throw new ApiError(
-              409,
-              'HOLD_EXPIRED',
-              'Your seat hold expired before the payment could be confirmed. Nothing was charged — please pick your seats again.',
-            )
-          }
-
-          if (hold.seats.length !== passengers.length)
-            throw new ApiError(
-              409,
-              'PASSENGER_COUNT_MISMATCH',
-              'Passenger details must match the seats on your hold.',
-            )
-
-          for (const seat of hold.seats) {
-            const claim = await tx.seat.updateMany({
-              where: { id: seat.id, status: 'HELD', holdId: hold.id, holdExpiresAt: { gt: now } },
-              data: { status: 'BOOKED', holdExpiresAt: null },
-            })
-            if (claim.count !== 1) {
-              const existing = await tx.bookingGroup.findUnique({ where: { holdId: hold.id } })
-              if (existing) {
-                await tx.paymentAttempt.updateMany({
-                  where: { id: attempt.id, status: 'PENDING' },
-                  data: { status: 'SUCCEEDED', bookingGroupId: existing.id },
-                })
-                return existing.id
-              }
-              throw new ApiError(
-                409,
-                'SEAT_UNAVAILABLE',
-                'One or more held seats changed state. Nothing was charged.',
-              )
-            }
-          }
-
-          const group = await tx.bookingGroup.create({
-            data: {
-              pnr: `VB${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`,
-              userId: attempt.userId,
-              holdId: hold.id,
-              // Immutable terms for this sale: later policy edits cannot
-              // change what this booking was sold under.
-              policySnapshot: {
-                operatorName: hold.trip.policy.operator.name,
-                version: hold.trip.policy.version,
-                rules: parseRules(hold.trip.policy.rules).map((rule) => ({
-                  beforeDepartureHours: rule.beforeDepartureHours,
-                  refundPercent: rule.refundPercent,
-                })),
-              },
-              bookings: {
-                create: passengers.map((passenger, index) => ({
-                  userId: attempt.userId,
-                  tripId: hold.tripId,
-                  seatId: hold.seats[index]!.id,
-                  seatNumber: hold.seats[index]!.seatNumber,
-                  passengerName: passenger.name,
-                  passengerAge: passenger.age,
-                  totalFare: hold.fareSnapshot,
-                })),
-              },
-            },
-          })
-          await tx.seatHold.update({ where: { id: hold.id }, data: { status: 'CONSUMED' } })
-          const claimed = await tx.paymentAttempt.updateMany({
-            where: { id: attempt.id, status: 'PENDING' },
-            data: { status: 'SUCCEEDED', bookingGroupId: group.id },
-          })
-          if (claimed.count !== 1) {
-            // A concurrent finalize with the same idempotency key won.
-            const winner = await tx.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } })
-            if (winner.bookingGroupId) return winner.bookingGroupId
-          }
-          return group.id
-        },
-        // READ COMMITTED is supported by both MySQL and TiDB and keeps replay
-        // checks seeing the latest committed state.
-        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-      )
-      logger.info('booking_confirmed', { requestId, attemptId: attempt.id, groupId })
-      return attemptResult(
-        await prisma.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } }),
-        await hydrateGroup(groupId),
-      )
-    } catch (error) {
-      if (error instanceof ApiError && (error.code === 'HOLD_EXPIRED' || error.code === 'SEAT_UNAVAILABLE')) {
-        // The transaction rolled back with the throw; record the durable
-        // reconciliation state separately so the attempt is not silently PENDING.
-        await markReconciled(
-          attempt.id,
-          requestId,
-          error.code === 'HOLD_EXPIRED' ? 'hold_expired_before_confirm' : 'seat_claim_lost',
-        )
-        throw error
-      }
-      if (error instanceof ApiError) throw error
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002' &&
-        Array.isArray(error.meta?.target) &&
-        (error.meta.target as string[]).some((field) => ['holdId', 'pnr'].includes(field))
-      ) {
-        // Unique holdId → duplicate confirmation lost the race; pnr → collision. Retry replays.
-        continue
-      }
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        ['P2034', 'P2024'].includes(error.code) &&
-        retry < 2
-      )
-        continue
-      throw error
+async function issueTickets(attempt: PaymentAttempt) {
+  const passengers = attempt.requestPayload as unknown as PassengerInput[]
+  return inTransaction(async (tx) => {
+    // Another confirmation of the same hold may already have booked it.
+    const replayExisting = async () => {
+      const existing = await tx.bookingGroup.findUnique({ where: { holdId: attempt.holdId } })
+      if (existing) await closeAttempt(tx, attempt.id, { status: 'SUCCEEDED', bookingGroupId: existing.id })
+      return existing?.id
     }
-  }
-  throw new ApiError(409, 'SEAT_UNAVAILABLE', 'Could not confirm the hold. Please try again.')
+
+    const hold = await tx.seatHold.findUniqueOrThrow({
+      where: { id: attempt.holdId },
+      include: {
+        seats: { where: { status: 'HELD' }, orderBy: { seatNumber: 'asc' } },
+        trip: { include: { policy: { include: { operator: true } } } },
+      },
+    })
+    if (hold.status === 'CONSUMED') {
+      const existingId = await replayExisting()
+      if (existingId) return existingId
+    }
+
+    const now = new Date()
+    if (!holdIsValid(hold, now) || hasDeparted(hold.trip, now.getTime()))
+      throw new SeatsLostError('hold_expired_before_confirm')
+
+    const claim = await tx.seat.updateMany({
+      where: { holdId: hold.id, status: 'HELD', holdExpiresAt: { gt: now } },
+      data: { status: 'BOOKED', holdExpiresAt: null },
+    })
+    if (claim.count !== passengers.length || hold.seats.length !== passengers.length) {
+      const existingId = claim.count === 0 ? await replayExisting() : undefined
+      if (existingId) return existingId
+      throw new SeatsLostError('seat_claim_lost')
+    }
+
+    const group = await tx.bookingGroup.create({
+      data: {
+        pnr: `VB${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`,
+        userId: attempt.userId,
+        holdId: hold.id,
+        // Immutable terms for this sale: later policy edits cannot change what
+        // this booking was sold under.
+        policySnapshot: {
+          operatorName: hold.trip.policy.operator.name,
+          version: hold.trip.policy.version,
+          rules: parseRules(hold.trip.policy.rules).map(({ beforeDepartureHours, refundPercent }) => ({
+            beforeDepartureHours,
+            refundPercent,
+          })),
+        },
+        bookings: {
+          createMany: {
+            data: passengers.map((passenger, index) => ({
+              userId: attempt.userId,
+              tripId: hold.tripId,
+              seatId: hold.seats[index]!.id,
+              seatNumber: hold.seats[index]!.seatNumber,
+              passengerName: passenger.name,
+              passengerAge: passenger.age,
+              totalFare: hold.fareSnapshot,
+            })),
+          },
+        },
+      },
+      select: { id: true },
+    })
+    await tx.seatHold.updateMany({ where: { id: hold.id }, data: { status: 'CONSUMED' } })
+    // Never issue tickets against an attempt that has already been closed.
+    if (!(await closeAttempt(tx, attempt.id, { status: 'SUCCEEDED', bookingGroupId: group.id })))
+      throw new SeatsLostError('seat_claim_lost')
+    return group.id
+  })
 }
 
-async function runProvider(attempt: { providerRef: string; providerScenario: string | null }) {
-  return mockProvider.charge(attempt.providerRef, attempt.providerScenario)
+/** Applies a provider outcome. The confirm request and the status poll share it. */
+async function settle(attempt: PaymentAttempt, outcome: ProviderOutcome, requestId?: string) {
+  const attemptId = attempt.id
+  if (!outcome.ok) {
+    await closeAttempt(prisma, attemptId, { status: 'FAILED', resultCode: outcome.resultCode })
+    logger.info('payment_failed', { requestId, attemptId, resultCode: outcome.resultCode })
+    return attemptResult(attemptId)
+  }
+  try {
+    const groupId = await issueTickets(attempt)
+    logger.info('booking_confirmed', { requestId, attemptId, groupId })
+  } catch (error) {
+    if (!(error instanceof SeatsLostError)) throw error
+    // The seat writes rolled back with the throw, so record this separately.
+    await closeAttempt(prisma, attemptId, { status: 'RECONCILIATION_REQUIRED', resultCode: error.reason })
+    logger.info('confirmation_reconciled', { requestId, attemptId, reason: error.reason })
+  }
+  return attemptResult(attemptId)
+}
+
+/**
+ * Checks everything that can be checked before the provider is asked for money,
+ * then records the attempt. Returns the finished attempt instead when these
+ * seats are already booked, so a fresh key never pays for them twice.
+ */
+async function openAttempt(
+  userId: string,
+  input: { holdId: string; passengers: PassengerInput[] },
+  idempotencyKey: string,
+  scenario: string | null,
+  requestId?: string,
+): Promise<PaymentAttempt> {
+  const hold = await prisma.seatHold.findUnique({
+    where: { id: input.holdId },
+    include: { trip: true, seats: { where: { status: 'HELD' } }, bookingGroup: { select: { id: true } } },
+  })
+  if (!hold || hold.userId !== userId)
+    throw new ApiError(404, 'HOLD_NOT_FOUND', 'This seat hold no longer exists.')
+  if (hold.bookingGroup) {
+    const paid = await prisma.paymentAttempt.findFirst({ where: { bookingGroupId: hold.bookingGroup.id } })
+    if (paid) return paid
+  }
+  if (!holdIsValid(hold) || hasDeparted(hold.trip))
+    throw new ApiError(
+      409,
+      'HOLD_EXPIRED',
+      'Your seat hold ended before payment started. Nothing was charged — please pick your seats again.',
+    )
+  if (hold.seats.length !== input.passengers.length)
+    throw new ApiError(
+      409,
+      'PASSENGER_COUNT_MISMATCH',
+      'Passenger details must match the seats on your hold.',
+    )
+
+  try {
+    const attempt = await prisma.paymentAttempt.create({
+      data: {
+        userId,
+        holdId: hold.id,
+        idempotencyKey,
+        amount: hold.fareSnapshot.mul(hold.seats.length),
+        requestFingerprint: fingerprintOf(input.holdId, input.passengers),
+        requestPayload: input.passengers.map(({ name, age }) => ({ name, age })),
+        provider: 'mock',
+        providerScenario: scenario,
+        providerRef: mockProvider.newRef(),
+      },
+    })
+    logger.info('payment_attempt_created', {
+      requestId,
+      attemptId: attempt.id,
+      holdId: hold.id,
+      amount: attempt.amount.toNumber(),
+    })
+    return attempt
+  } catch (error) {
+    // A simultaneous request with the same key created it first.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
+      return prisma.paymentAttempt.findUniqueOrThrow({
+        where: { userId_idempotencyKey: { userId, idempotencyKey } },
+      })
+    throw error
+  }
 }
 
 /**
@@ -244,112 +235,47 @@ export async function confirmCheckout(
   idempotencyKey: string,
   scenario: string | null,
   requestId?: string,
-): Promise<AttemptResult> {
-  const fingerprint = fingerprintOf(input.holdId, input.passengers)
+) {
+  const attempt =
+    (await prisma.paymentAttempt.findUnique({
+      where: { userId_idempotencyKey: { userId, idempotencyKey } },
+    })) ?? (await openAttempt(userId, input, idempotencyKey, scenario, requestId))
 
-  let attempt = await prisma.paymentAttempt.findUnique({
-    where: { userId_idempotencyKey: { userId, idempotencyKey } },
-  })
-  if (!attempt) {
-    const hold = await prisma.seatHold.findUnique({
-      where: { id: input.holdId },
-      include: { seats: { where: { status: 'HELD', holdId: input.holdId } } },
-    })
-    if (!hold || hold.userId !== userId)
-      throw new ApiError(404, 'HOLD_NOT_FOUND', 'This seat hold no longer exists.')
-    try {
-      attempt = await prisma.paymentAttempt.create({
-        data: {
-          userId,
-          holdId: input.holdId,
-          idempotencyKey,
-          amount: hold.fareSnapshot.mul(hold.seats.length),
-          requestFingerprint: fingerprint,
-          requestPayload: input.passengers.map((passenger) => ({
-            name: passenger.name,
-            age: passenger.age,
-          })),
-          provider: 'mock',
-          providerScenario: scenario,
-          providerRef: mockProvider.newRef(),
-        },
-      })
-      logger.info('payment_attempt_created', {
-        requestId,
-        attemptId: attempt.id,
-        holdId: input.holdId,
-        amount: attempt.amount.toNumber(),
-      })
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        attempt = await prisma.paymentAttempt.findUniqueOrThrow({
-          where: { userId_idempotencyKey: { userId, idempotencyKey } },
-        })
-      } else throw error
-    }
-  }
-
-  if (attempt.requestFingerprint !== fingerprint)
+  if (
+    attempt.idempotencyKey === idempotencyKey &&
+    attempt.requestFingerprint !== fingerprintOf(input.holdId, input.passengers)
+  )
     throw new ApiError(
       409,
       'IDEMPOTENCY_KEY_REUSED',
       'This payment key was already used with different details. Start a fresh payment.',
     )
+  if (attempt.status !== 'PENDING') return attemptResult(attempt.id)
 
-  if (attempt.status === 'SUCCEEDED')
-    return attemptResult(attempt, await hydrateGroup(attempt.bookingGroupId!))
-  if (attempt.status === 'FAILED' || attempt.status === 'RECONCILIATION_REQUIRED')
-    return attemptResult(attempt)
-
-  let outcome: ProviderOutcome
   try {
-    outcome = await runProvider(attempt)
+    const outcome = await mockProvider.charge(attempt.providerRef, attempt.providerScenario)
+    return await settle(attempt, outcome, requestId)
   } catch (error) {
-    if (error instanceof ProviderTimeoutError) {
-      // Response lost in transit; the attempt stays PENDING and is resolvable
-      // by retrying with the same key or polling the attempt endpoint.
-      logger.info('payment_response_lost', { requestId, attemptId: attempt.id })
-      return attemptResult(attempt)
-    }
-    throw error
+    if (!(error instanceof ProviderTimeoutError)) throw error
+    // Response lost in transit; the attempt stays PENDING and is resolvable by
+    // retrying with the same key or polling the attempt endpoint.
+    logger.info('payment_response_lost', { requestId, attemptId: attempt.id })
+    return attemptResult(attempt.id)
   }
-
-  if (!outcome.ok) {
-    await prisma.paymentAttempt.updateMany({
-      where: { id: attempt.id, status: 'PENDING' },
-      data: { status: 'FAILED', resultCode: outcome.resultCode },
-    })
-    logger.info('payment_failed', { requestId, attemptId: attempt.id, resultCode: outcome.resultCode })
-    return attemptResult(await prisma.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } }))
-  }
-
-  return finalizeSuccess(attempt, input.passengers, requestId)
 }
 
 /**
- * Status lookup that also gives a stale PENDING attempt the chance to resolve
- * (deterministic replay keeps the outcome identical after a restart).
+ * Status lookup that also resolves a stale PENDING attempt: the provider
+ * replays the same outcome for the same reference, even after a restart.
  */
-export async function getAttempt(
-  userId: string,
-  attemptId: string,
-  requestId?: string,
-): Promise<AttemptResult> {
-  let attempt = await prisma.paymentAttempt.findUnique({ where: { id: attemptId } })
+export async function getAttempt(userId: string, attemptId: string, requestId?: string) {
+  const attempt = await prisma.paymentAttempt.findUnique({ where: { id: attemptId } })
   if (!attempt || attempt.userId !== userId)
     throw new ApiError(404, 'ATTEMPT_NOT_FOUND', 'This payment attempt does not exist.')
-  if (attempt.status === 'SUCCEEDED')
-    return attemptResult(attempt, await hydrateGroup(attempt.bookingGroupId!))
-  if (attempt.status === 'PENDING') {
-    // Deterministic replay: the same (scenario, providerRef) pair resolves to
-    // the same outcome even after a process restart.
-    const outcome = await mockProvider.reconcile(attempt.providerRef, attempt.providerScenario)
-    if (outcome.ok) {
-      const passengers = (attempt.requestPayload as PassengerInput[] | null) ?? []
-      return finalizeSuccess(attempt, passengers, requestId)
-    }
-  }
-  return attemptResult(attempt)
+  if (attempt.status !== 'PENDING') return attemptResult(attempt.id)
+  return settle(
+    attempt,
+    await mockProvider.reconcile(attempt.providerRef, attempt.providerScenario),
+    requestId,
+  )
 }
-
-export { markReconciled }

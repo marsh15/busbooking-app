@@ -2,11 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { client } from '../lib/api'
+import { getApiMessage } from '../lib/errors'
 import type { BookingGroup, Ticket } from '../types'
-
-function getApiMessage(error: unknown) {
-  return (error as { response?: { data?: { error?: { message?: string } } } }).response?.data?.error?.message
-}
 
 export function ConfirmationPage() {
   const { bookingGroupId = '' } = useParams()
@@ -119,56 +116,7 @@ export function MyBookingsPage() {
 }
 
 function BookingGroupCard({ group, showCancel }: { group: BookingGroup; showCancel: boolean }) {
-  const [pending, setPending] = useState<Ticket | null>(null)
-  const dialogRef = useRef<HTMLElement>(null)
-  const triggerRef = useRef<HTMLButtonElement | null>(null)
-  const queryClient = useQueryClient()
-  const close = () => {
-    setPending(null)
-    requestAnimationFrame(() => triggerRef.current?.focus())
-  }
-  useEffect(() => {
-    if (!pending) return
-    const dialog = dialogRef.current
-    const focusable = dialog?.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    )
-    focusable?.[0]?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close()
-      if (event.key !== 'Tab' || !focusable?.length) return
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [pending])
-  const cancellation = useMutation({
-    mutationFn: client.cancel,
-    onSuccess: (updated) => {
-      queryClient.setQueriesData({ queryKey: ['bookings'] }, (old: { data: BookingGroup[] } | undefined) =>
-        old ? { ...old, data: old.data.map((item) => (item.id === updated.id ? updated : item)) } : old,
-      )
-      queryClient.setQueryData(['booking', updated.id], updated)
-      close()
-    },
-  })
-  // The quote comes from the server — the same calculation the cancellation
-  // commit re-runs, so the numbers cannot drift from the operator policy.
-  const quoteQuery = useQuery({
-    queryKey: ['cancellation-quote', pending?.id],
-    queryFn: () => client.cancellationQuote(pending!.id),
-    enabled: !!pending,
-    staleTime: 0,
-  })
-  const quote = quoteQuery.data
+  const [cancelling, setCancelling] = useState<Ticket | null>(null)
   return (
     <article className="booking-group">
       <header>
@@ -210,14 +158,10 @@ function BookingGroupCard({ group, showCancel }: { group: BookingGroup; showCanc
             </div>
             {showCancel && ticket.status === 'ACTIVE' && (
               <button
+                type="button"
                 className="danger-button"
-                ref={(node) => {
-                  if (pending?.id === ticket.id) triggerRef.current = node
-                }}
-                onClick={(event) => {
-                  triggerRef.current = event.currentTarget
-                  setPending(ticket)
-                }}
+                aria-label={`Cancel ticket for seat ${ticket.seatNumber}`}
+                onClick={() => setCancelling(ticket)}
               >
                 Cancel ticket
               </button>
@@ -225,69 +169,99 @@ function BookingGroupCard({ group, showCancel }: { group: BookingGroup; showCanc
           </div>
         ))}
       </div>
-      {pending && (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) close()
-          }}
-        >
-          <section
-            ref={dialogRef}
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="cancel-title"
-            aria-describedby="cancel-description"
-          >
-            <p className="eyebrow">Cancel ticket</p>
-            <h2 id="cancel-title">Cancel seat {pending.seatNumber}?</h2>
-            <div id="cancel-description">
-              {quoteQuery.isFetching && <p>Checking this operator's cancellation policy…</p>}
-              {quote && quote.eligible && (
-                <>
-                  <p>
-                    Simulated refund of <strong>₹{quote.refundAmount.toLocaleString('en-IN')}</strong> (
-                    {100 - quote.refundPercent}% fee) under the {quote.windowLabel} window.
-                  </p>
-                  <p className="muted">
-                    {quote.policy.operatorName} policy v{quote.policy.version}: the refund is recalculated
-                    when you confirm, in case the departure window changes while you decide.
-                  </p>
-                </>
-              )}
-              {quote && !quote.eligible && (
-                <p className="form-error" role="alert">
-                  {quote.reason ?? 'This ticket can no longer be cancelled.'}
-                </p>
-              )}
-              {quoteQuery.isError && (
-                <p className="form-error" role="alert">
-                  Could not load the cancellation quote. Close and try again.
-                </p>
-              )}
-            </div>
-            {cancellation.isError && (
-              <p className="form-error" role="alert">
-                {getApiMessage(cancellation.error) ?? 'This ticket can no longer be cancelled.'}
-              </p>
-            )}
-            <div className="modal-actions">
-              <button className="outline-button" onClick={close}>
-                Keep ticket
-              </button>
-              <button
-                className="danger-button"
-                disabled={cancellation.isPending || !quote?.eligible}
-                onClick={() => cancellation.mutate(pending.id)}
-              >
-                {cancellation.isPending ? 'Cancelling…' : 'Confirm cancellation'}
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
+      {cancelling && <CancelTicketDialog ticket={cancelling} onClose={() => setCancelling(null)} />}
     </article>
+  )
+}
+
+/**
+ * Mounted once per ticket, so a quote or an error never carries over to the
+ * next one. The native modal dialog traps focus, closes on Escape and returns
+ * focus to the button that opened it.
+ */
+function CancelTicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog?.open) dialog?.showModal()
+  }, [])
+  const close = () => dialogRef.current?.close()
+
+  // The quote comes from the server — the same calculation the cancellation
+  // commit re-runs, so the numbers cannot drift from the operator policy.
+  const quoteQuery = useQuery({
+    queryKey: ['cancellation-quote', ticket.id],
+    queryFn: () => client.cancellationQuote(ticket.id),
+    gcTime: 0,
+  })
+  const quote = quoteQuery.data
+  const cancellation = useMutation({
+    mutationFn: () => client.cancel(ticket.id),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['booking', updated.id], updated)
+      close()
+    },
+    // On failure too: a refusal means this list is out of date.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['bookings'] }),
+  })
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="modal"
+      aria-labelledby="cancel-title"
+      aria-describedby="cancel-description"
+      onClose={onClose}
+      onClick={(event) => {
+        // The dialog's own box is fully covered by its content, so a click that
+        // lands on the element itself was on the backdrop.
+        if (event.target === event.currentTarget) close()
+      }}
+    >
+      <div className="modal-body">
+        <p className="eyebrow">Cancel ticket</p>
+        <h2 id="cancel-title">Cancel seat {ticket.seatNumber}?</h2>
+        <div id="cancel-description" aria-live="polite">
+          {quoteQuery.isPending && <p>Checking this operator's cancellation policy…</p>}
+          {quote?.eligible && (
+            <>
+              <p>
+                Simulated refund of <strong>₹{quote.refundAmount.toLocaleString('en-IN')}</strong> (
+                {100 - quote.refundPercent}% fee) under the {quote.windowLabel} window.
+              </p>
+              <p className="muted">
+                {quote.policy.operatorName} policy v{quote.policy.version}: the refund is recalculated when
+                you confirm, in case the departure window changes while you decide.
+              </p>
+            </>
+          )}
+          {quote && !quote.eligible && (
+            <p className="form-error">{quote.reason ?? 'This ticket can no longer be cancelled.'}</p>
+          )}
+          {quoteQuery.isError && (
+            <p className="form-error">Could not load the cancellation quote. Close and try again.</p>
+          )}
+        </div>
+        {cancellation.isError && (
+          <p className="form-error" role="alert">
+            {getApiMessage(cancellation.error) ?? 'We could not cancel this ticket. Please try again.'}
+          </p>
+        )}
+        <div className="modal-actions">
+          <button type="button" className="outline-button" onClick={close}>
+            Keep ticket
+          </button>
+          <button
+            type="button"
+            className="danger-button"
+            disabled={cancellation.isPending || !quote?.eligible}
+            onClick={() => cancellation.mutate()}
+          >
+            {cancellation.isPending ? 'Cancelling…' : 'Confirm cancellation'}
+          </button>
+        </div>
+      </div>
+    </dialog>
   )
 }

@@ -9,7 +9,11 @@ export const logger = winston.createLogger({
 })
 
 export function requestLogger(request: Request, response: Response, next: NextFunction) {
-  const requestId = request.get('x-request-id') || randomUUID()
+  // Reuse a caller's ID only when it is short and plain enough to log.
+  const supplied = request.get('x-request-id')
+  const requestId = supplied && /^[\w-]{8,64}$/.test(supplied) ? supplied : randomUUID()
+  // Read now: routers rewrite request.path to the part below their mount point.
+  const path = request.path
   ;(request as Request & { requestId?: string }).requestId = requestId
   response.setHeader('x-request-id', requestId)
   const started = performance.now()
@@ -17,7 +21,7 @@ export function requestLogger(request: Request, response: Response, next: NextFu
     logger.info('http_request', {
       requestId,
       method: request.method,
-      path: request.path,
+      path,
       status: response.statusCode,
       durationMs: Math.round(performance.now() - started),
     }),

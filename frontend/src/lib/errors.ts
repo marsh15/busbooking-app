@@ -1,7 +1,9 @@
-export function getApiMessage(error: unknown) {
-  return (error as { response?: { data?: { error?: { message?: string } } } }).response?.data?.error?.message
-}
+import { isAxiosError } from 'axios'
 
-export function getApiCode(error: unknown) {
-  return (error as { response?: { data?: { error?: { code?: string } } } }).response?.data?.error?.code
-}
+const response = (error: unknown) =>
+  isAxiosError<{ error?: { code?: string; message?: string } }>(error) ? error.response : undefined
+
+export const getApiMessage = (error: unknown) => response(error)?.data?.error?.message
+export const getApiCode = (error: unknown) => response(error)?.data?.error?.code
+/** Undefined when no response arrived at all. */
+export const getApiStatus = (error: unknown) => response(error)?.status

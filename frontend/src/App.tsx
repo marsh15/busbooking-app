@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Layout } from './components/Layout'
-import { useAppStore } from './store'
+import { useSession } from './lib/session'
 
 const AuthPage = lazy(async () => ({ default: (await import('./pages/Auth')).AuthPage }))
 const BusDetailsPage = lazy(async () => ({ default: (await import('./pages/BusDetails')).BusDetailsPage }))
@@ -21,11 +21,10 @@ function PageFallback() {
 }
 
 function Protected({ children }: { children: React.ReactNode }) {
-  const user = useAppStore((state) => state.user)
-  const authReady = useAppStore((state) => state.authReady)
+  const user = useSession()
   const location = useLocation()
 
-  if (!authReady) {
+  if (user === undefined) {
     return (
       <main id="main-content" className="page-shell">
         <div className="skeleton detail-skeleton" aria-busy="true" aria-label="Restoring your session" />

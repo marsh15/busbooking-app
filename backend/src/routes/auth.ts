@@ -19,8 +19,19 @@ const publicUser = (user: { id: string; name: string; email: string }) => ({
 
 const DEMO_ACCOUNT_HOURS = 24
 
-authRouter.get('/csrf', (_request, response) => {
-  const token = randomBytes(24).toString('hex')
+const registrationEnabled = () => process.env.PUBLIC_REGISTRATION !== 'false'
+
+/** What this deployment offers, so the UI never links to a form that must fail. */
+authRouter.get('/config', (_request, response) => {
+  response.json({ data: { registrationEnabled: registrationEnabled() } })
+})
+
+authRouter.get('/csrf', (request, response) => {
+  // Keep a token the browser already has. Replacing it would invalidate the
+  // copy held by every other open tab.
+  const current: unknown = request.cookies?.voyagebus_csrf
+  const token =
+    typeof current === 'string' && /^[0-9a-f]{48}$/.test(current) ? current : randomBytes(24).toString('hex')
   response.cookie('voyagebus_csrf', token, {
     httpOnly: false,
     secure: process.env.NODE_ENV === 'production',
@@ -33,7 +44,7 @@ authRouter.get('/csrf', (_request, response) => {
 authRouter.post(
   '/register',
   asyncRoute(async (request, response) => {
-    if (process.env.PUBLIC_REGISTRATION === 'false')
+    if (!registrationEnabled())
       throw new ApiError(
         403,
         'REGISTRATION_DISABLED',

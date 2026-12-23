@@ -1,32 +1,25 @@
-import { useEffect } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { client } from '../lib/api'
-import { useAppStore } from '../store'
+import { useLogout, useSession } from '../lib/session'
+import { useSelection } from '../store'
 import { Brand } from './Brand'
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const user = useAppStore((state) => state.user)
-  const setUser = useAppStore((state) => state.setUser)
-  const setAuthReady = useAppStore((state) => state.setAuthReady)
-  const queryClient = useQueryClient()
+  const user = useSession()
   const navigate = useNavigate()
-  const currentUser = useQuery({ queryKey: ['me'], queryFn: client.me, retry: false })
+  const clearSelection = useSelection((state) => state.clear)
+  const logout = useLogout()
+  const config = useQuery({ queryKey: ['config'], queryFn: client.config, staleTime: Infinity })
 
-  useEffect(() => {
-    if (currentUser.data) setUser(currentUser.data.user)
-    if (currentUser.isError) setUser(null)
-    if (currentUser.isFetched) setAuthReady()
-  }, [currentUser.data, currentUser.isError, currentUser.isFetched, setAuthReady, setUser])
-
-  const logout = useMutation({
-    mutationFn: client.logout,
-    onSuccess: () => {
-      setUser(null)
-      queryClient.clear()
-      navigate('/')
-    },
-  })
+  function logOut() {
+    logout.mutate(undefined, {
+      onSuccess: () => {
+        clearSelection()
+        navigate('/')
+      },
+    })
+  }
 
   return (
     <>
@@ -43,16 +36,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
           {user ? (
             <>
               <span className="user-name">Hi, {user.name.split(' ')[0]}</span>
-              <button className="link-button" onClick={() => logout.mutate()} disabled={logout.isPending}>
-                {logout.isPending ? 'Logging out…' : 'Log out'}
+              <button className="link-button" onClick={logOut} disabled={logout.isPending}>
+                {logout.isPending ? 'Logging out…' : logout.isError ? 'Retry log out' : 'Log out'}
               </button>
             </>
           ) : (
             <>
               <Link to="/login">Log in</Link>
-              <Link className="small-cta" to="/register">
-                Create account
-              </Link>
+              {config.data?.registrationEnabled && (
+                <Link className="small-cta" to="/register">
+                  Create account
+                </Link>
+              )}
             </>
           )}
         </div>

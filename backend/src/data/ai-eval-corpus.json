@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "description": "Local evaluation corpus for search parsing: route/date/filter extraction against the offline fallback parser. When the corpus changes in a way that alters expectations, bump version.",
   "cases": [
     {
@@ -75,6 +75,41 @@
         "destination": "Chennai",
         "date": null,
         "maxPrice": null
+      }
+    },
+    {
+      "input": "AC sleeper from Hyderabad to Bengaluru tomorrow night under ₹1,200",
+      "expect": {
+        "source": "Hyderabad",
+        "destination": "Bengaluru",
+        "date": "tomorrow",
+        "maxPrice": 1200
+      }
+    },
+    {
+      "input": "to Chennai from Bangalore tonight",
+      "expect": {
+        "source": "Bengaluru",
+        "destination": "Chennai",
+        "date": "today",
+        "timePreference": "night"
+      }
+    },
+    {
+      "input": "bus to Chennai tomorrow",
+      "expect": {
+        "source": null,
+        "destination": "Chennai",
+        "date": "tomorrow",
+        "warningCount": 1
+      }
+    },
+    {
+      "input": "Kochi to Trivandrum day after tomorrow",
+      "expect": {
+        "source": "Kochi",
+        "destination": "Thiruvananthapuram",
+        "date": "day after tomorrow"
       }
     }
   ]

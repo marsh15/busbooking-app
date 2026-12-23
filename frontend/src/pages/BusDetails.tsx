@@ -1,31 +1,39 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { client } from '../lib/api'
+import { getApiCode } from '../lib/errors'
 import { closingWindow, policyWindows } from '../lib/policy'
 import { SeatMap } from '../components/SeatMap'
-import { useAppStore } from '../store'
+import { useSelectedSeats, useSelection } from '../store'
 
 export function BusDetailsPage() {
   const { busId = '' } = useParams()
   const [params] = useSearchParams()
   const tripId = params.get('tripId') || ''
   const navigate = useNavigate()
-  const selectedTripId = useAppStore((state) => state.selectedTripId)
-  const storedSeats = useAppStore((state) => state.selectedSeats)
-  const setTripSelection = useAppStore((state) => state.setTripSelection)
-  const selected = selectedTripId === tripId ? storedSeats : []
-  const trip = useQuery({ queryKey: ['trip', busId, tripId], queryFn: () => client.trip(busId, tripId) })
+  const picked = useSelectedSeats(tripId)
+  const select = useSelection((state) => state.select)
+  const trip = useQuery({
+    queryKey: ['trip', busId, tripId],
+    queryFn: () => client.trip(busId, tripId),
+    // Keep the map honest while the traveller decides; pauses in a hidden tab.
+    refetchInterval: 15_000,
+  })
   if (trip.isLoading)
     return (
       <main id="main-content" className="page-shell">
         <div className="skeleton detail-skeleton" />
       </main>
     )
-  if (trip.isError || !trip.data)
+  if (!trip.data)
     return (
       <main id="main-content" className="page-shell">
         <div className="empty-state">
-          <h1>This trip has moved on.</h1>
+          <h1>
+            {getApiCode(trip.error) === 'TRIP_NOT_FOUND'
+              ? 'This trip has moved on.'
+              : 'We couldn’t load this trip.'}
+          </h1>
           <Link className="primary inline" to="/">
             Find another bus
           </Link>
@@ -33,6 +41,12 @@ export function BusDetailsPage() {
       </main>
     )
   const item = trip.data
+  // A picked seat can be taken by someone else. Its button is then disabled, so
+  // drop it here or the traveller could never unselect it.
+  const selected = picked.filter((number) => {
+    const seat = item.seats.find((candidate) => candidate.number === number)
+    return seat?.status === 'AVAILABLE' || seat?.heldByYou
+  })
   return (
     <main id="main-content" className="page-shell">
       <div className="crumb">
@@ -67,11 +81,7 @@ export function BusDetailsPage() {
         </div>
       </section>
       <div className="detail-layout">
-        <SeatMap
-          seats={item.seats}
-          selected={selected}
-          onChange={(seats) => setTripSelection(tripId, seats)}
-        />
+        <SeatMap seats={item.seats} selected={selected} onChange={(seats) => select(tripId, seats)} />
         <aside className="trip-summary">
           <p className="eyebrow">YOUR SELECTION</p>
           <h2>{selected.length ? selected.join(', ') : 'No seats yet'}</h2>
@@ -79,7 +89,10 @@ export function BusDetailsPage() {
           <button
             className="primary wide"
             disabled={!selected.length}
-            onClick={() => navigate(`/checkout/${item.id}`)}
+            onClick={() => {
+              select(tripId, selected)
+              navigate(`/checkout/${item.id}`)
+            }}
           >
             Continue to traveller details →
           </button>

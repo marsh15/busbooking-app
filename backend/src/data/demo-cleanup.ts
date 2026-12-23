@@ -1,14 +1,14 @@
 import { prisma } from './prisma.js'
+import { inTransaction } from './transaction.js'
 import { logger } from '../config/logger.js'
 
 const CLEANUP_BATCH = 25
-let lastRun = 0
 const THROTTLE_MS = 10 * 60_000
+let lastRun = 0
 
 /**
  * Removes demo-only data for accounts past their 24-hour expiry, in bounded
- * batches. Still-active booked seats are released back to inventory first.
- * Runs at startup and opportunistically when new demo sessions are created.
+ * batches. Seats they still hold or booked go back to inventory first.
  */
 export async function cleanupExpiredDemoData(batch = CLEANUP_BATCH) {
   const expired = await prisma.user.findMany({
@@ -17,45 +17,34 @@ export async function cleanupExpiredDemoData(batch = CLEANUP_BATCH) {
     take: batch,
     orderBy: { demoExpiresAt: 'asc' },
   })
-  for (const user of expired) {
-    await prisma.$transaction(async (tx) => {
-      const activeTickets = await tx.booking.findMany({
-        where: { userId: user.id, status: 'ACTIVE' },
+  for (const { id: userId } of expired) {
+    await inTransaction(async (tx) => {
+      const tickets = await tx.booking.findMany({
+        where: { userId, status: 'ACTIVE' },
         select: { seatId: true },
       })
-      if (activeTickets.length) {
-        await tx.seat.updateMany({
-          where: { id: { in: activeTickets.map((ticket) => ticket.seatId) }, status: 'BOOKED' },
-          data: { status: 'AVAILABLE', holdId: null, holdExpiresAt: null },
-        })
-        await tx.booking.updateMany({
-          where: { userId: user.id, status: 'ACTIVE' },
-          data: { status: 'CANCELLED', cancelledAt: new Date(), refundAmount: 0 },
-        })
-      }
-      const activeHolds = await tx.seatHold.findMany({
-        where: { userId: user.id, status: 'ACTIVE' },
-        select: { id: true },
+      const holds = await tx.seatHold.findMany({ where: { userId }, select: { id: true } })
+      const free = { status: 'AVAILABLE', holdId: null, holdExpiresAt: null } as const
+      await tx.seat.updateMany({
+        where: { id: { in: tickets.map((ticket) => ticket.seatId) }, status: 'BOOKED' },
+        data: free,
       })
-      for (const hold of activeHolds) {
-        await tx.seat.updateMany({
-          where: { holdId: hold.id, status: 'HELD' },
-          data: { status: 'AVAILABLE', holdId: null, holdExpiresAt: null },
-        })
-        await tx.seatHold.update({ where: { id: hold.id }, data: { status: 'RELEASED' } })
-      }
-      await tx.booking.deleteMany({ where: { userId: user.id } })
-      await tx.bookingGroup.deleteMany({ where: { userId: user.id } })
-      await tx.paymentAttempt.deleteMany({ where: { userId: user.id } })
-      await tx.seatHold.deleteMany({ where: { userId: user.id } })
-      await tx.user.delete({ where: { id: user.id } })
+      await tx.seat.updateMany({
+        where: { holdId: { in: holds.map((hold) => hold.id) }, status: 'HELD' },
+        data: free,
+      })
+      await tx.booking.deleteMany({ where: { userId } })
+      await tx.bookingGroup.deleteMany({ where: { userId } })
+      await tx.paymentAttempt.deleteMany({ where: { userId } })
+      await tx.seatHold.deleteMany({ where: { userId } })
+      await tx.user.deleteMany({ where: { id: userId } })
     })
   }
   if (expired.length) logger.info('demo_cleanup', { removedAccounts: expired.length })
   return expired.length
 }
 
-/** Fire-and-forget variant throttled so request paths never spawn hot loops. */
+/** Fire-and-forget and throttled, so neither boot nor a request waits for it. */
 export function scheduleDemoCleanup() {
   if (Date.now() - lastRun < THROTTLE_MS) return
   lastRun = Date.now()
