@@ -70,7 +70,7 @@ Every request passes, in order: security headers, CORS, JSON parsing, cookies, l
 | The payment answer is lost | The attempt stays `PENDING`; the poll or a retry settles it |
 | Payment succeeds after the hold ends | No ticket; the attempt becomes `RECONCILIATION_REQUIRED` |
 | Payment is declined | The seats stay held, and the next try uses a new key |
-| One traveller sends two holds at once | They run in turn behind a lock on the traveller's row, and the last one replaces the others |
+| One traveller sends two holds at once | Both raise `User.holdVersion`, so they conflict and run in turn; the last one replaces the others |
 | Database deadlock or write conflict | Up to three tries, then `503 BUSY` |
 | The session expires | Any `401` signs the tab out and clears private data |
 | OpenAI is slow or down | The offline parser answers, with a warning |
