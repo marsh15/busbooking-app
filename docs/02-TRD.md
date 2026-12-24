@@ -5,7 +5,7 @@
 - Frontend: React, TypeScript, Vite, Tailwind CSS
 - Frontend libraries: React Router, TanStack Query, React Hook Form, Zod, Axios, Zustand
 - Backend: Node.js, Express, TypeScript
-- Backend libraries: Prisma, Zod, Helmet, CORS, Morgan in development, Winston in production
+- Backend libraries: Prisma, Zod, Helmet, CORS, Winston
 - Database: MySQL locally through Docker Compose; TiDB Cloud Starter for the public demo
 - Testing: Vitest, Supertest, Playwright
 - Deployment: Vercel frontend and Render API
@@ -32,6 +32,7 @@
 - `PORT`
 - `OPENAI_API_KEY` (optional)
 - `OPENAI_MODEL` (default: `gpt-5.4-nano`)
+- `LOG_LEVEL`, `SEED_DATE`, `RUN_MIGRATIONS_ON_START`, `PUBLIC_REGISTRATION` (optional; see `backend/.env.example`)
 
 ## Security constraints
 

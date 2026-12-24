@@ -35,6 +35,26 @@ A full audit in December 2026 found defects the earlier passes and their green C
 - **A test that could not fail.** "Closes cancellation near departure" built a trip without seats and skipped its own assertions.
 - **The stored group status was removed.** The lock and the retry loop described above both existed only to keep it in step with the tickets.
 
+## Second audit: what a browser showed that the tests did not
+
+A follow-up audit on 23 December 2026 opened every screen and compared it with the product documents. All checks had been green beforehand.
+
+- **The checkout page had lost its styles.** It used a `page` class that no stylesheet defines, so the payment form touched the window edge and the summary was unstyled text. Every checkout test queried by role and passed.
+- **Every seeded trip contradicted itself.** Arrival times and durations were written separately, so a 07:30–13:15 trip claimed to take 5h 55m. The arrival is now calculated. Overnight arrivals are marked "+1".
+- **Active filters could look inactive.** A ₹1,000 cap from the search assistant was applied while the menu read "Any price".
+- **Ordinary phrases were misread.** "Under 2k" became ₹2, "do not want AC" became AC, and "next Friday" silently became today. The first two now parse; a date that cannot be read now produces a warning. The eval corpus grew from 12 cases to 24.
+- **"Bangalore" was an unknown route** in the manual search, although the assistant knew it. Both now share one list (`backend/src/services/cities.ts`).
+- **An expired session left the last traveller's tickets in memory** for the next person to sign in on that tab.
+- **The integration suite deleted every local account** in the developer's database. It now removes only its own.
+- **The content security policy test could not see violations.** It searched console text that Chromium words differently. It now listens for the browser's own event, and Zod's `eval` probe is switched off.
+- **Oversized bodies and undecodable URLs returned 500** instead of 413 and 400.
+
+A separate reviewer then rejected the first version of this work. It measured text contrast below WCAG AA on every page, showed that logging out could still reach the login page when the Home chunk was slow, found that "Clear filters" did nothing when only the date was at fault, and noticed that a seat taken by someone else vanished from the selection without a word. All were fixed. While checking those fixes, one new test turned out to pass without its fix; it asserted before the late response arrived, and was corrected.
+
+A second reviewer covered the backend. It caught two mistakes in the new parser ("under 1000 day after tomorrow" lost its price cap, and "max 2 seats" became a ₹2 cap) and an older race: two simultaneous hold requests from one traveller both stayed active. `createHold` now locks the traveller's row first.
+
+**That reviewer also damaged local data.** Told to use a disposable database, it set `DATABASE_URL` in one shell call and assumed later calls kept it. They fell back to `backend/.env` and cleared the accounts in the developer's local MySQL, which held no bookings. The state before the damage was rebuilt from MySQL's binary logs. The lesson: set the variable in the same command that runs the tool, every time.
+
 ## Boundaries verified instead of assumed
 
 - `prisma migrate dev` refuses to run non-interactively in this environment. The release therefore uses `prisma migrate diff --from-config-datasource --to-schema ... --script` plus `migrate deploy`, which is also how the checked-in migrations were produced and applied. Migration SQL was reviewed by hand before applying (enum widening, JSON columns, `UPDATE ... JOIN` backfill, and foreign keys were checked against TiDB behavior).

@@ -75,6 +75,10 @@ npm run test:e2e --prefix frontend          # production build behind vercel.jso
 
 The backend integration suite covers hold races with a single winner, multi-seat rollback, expired holds taken over by another user, duplicate and concurrent idempotency keys resolving to one PNR, payment failure and new-key retry, lost responses recovered across a database reconnect, late success flagged for reconciliation, no payment against an ended hold, policy window boundaries and rounding, snapshot immutability after an operator re-versions, concurrent cancellation of two tickets in one group, and unauthorized access. To run the same suite against TiDB Cloud, point `DATABASE_URL` at the Starter cluster and rerun `test:integration`.
 
+The integration suite writes to whichever database `DATABASE_URL` names. It clears its own January 2030 trips and `@example.com` accounts and leaves other accounts and bookings alone, but it also removes unbooked demo trips; the next API start seeds them again.
+
+The browser suite starts three demo sessions, and the API allows eight per visitor every 15 minutes. If sign-in fails with "Too many demo sessions" after repeated runs, restart the local API.
+
 CI runs all of the above on every push with a fresh MySQL service container.
 
 ## Deployment
@@ -89,6 +93,7 @@ Honest free-tier limits: Render sleeps after 15 idle minutes and takes roughly a
 - `backend/` — Express routes, middleware, services, validators, integration tests
 - `backend/prisma/` — schema, migrations, deterministic seed
 - `docs/` — product, requirements, flow, schema, and operations documents
+- `docs/09-ENGINEERING_GUIDE.md` — how the code works, why, and how to change it safely
 - `AI_BUILD_LOG.md` — what the AI assistant actually did, with evidence
 
 ## Scope and limitations

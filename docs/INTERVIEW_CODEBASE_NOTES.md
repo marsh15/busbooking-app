@@ -1,5 +1,7 @@
 # VoyageBus interview codebase notes
 
+> **Out of date. Use [09-ENGINEERING_GUIDE.md](09-ENGINEERING_GUIDE.md) instead.** These notes describe the July 2026 version. Since then, direct booking through `POST /api/bookings` and the `SERIALIZABLE` transaction were replaced by seat holds, idempotent checkout and conditional writes. File and line references below no longer match.
+
 > Evidence scope: tracked repository inspected 2026-07-12. Citations are repository-relative `file:start-end`. “Not confirmed from codebase” is used where appropriate.
 
 # 1. Project interview summary

@@ -51,11 +51,11 @@ VoyageBus offers a calm, straightforward bus-booking experience with AI-assisted
 - Kochi–Thiruvananthapuram
 - Visakhapatnam–Hyderabad
 
-Seed 24 one-way trips across today and tomorrow in `Asia/Kolkata`, including AC/non-AC and sleeper/seater options.
+Seed two one-way trips per route per day for seven rolling days in `Asia/Kolkata` (84 trips), including AC/non-AC and sleeper/seater options. Seven days keep every refund window reachable.
 
 ## Success criteria
 
-- The six specified South India routes are searchable for seeded today/tomorrow trips.
+- The six specified South India routes are searchable for any of the seven seeded days.
 - A user can complete the full mock booking journey.
 - Concurrent attempts to book the same seat allow exactly one successful booking.
 - Cancelling one ticket releases only its seat and updates the booking group status.

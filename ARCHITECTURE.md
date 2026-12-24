@@ -52,4 +52,4 @@ The API emits structured JSON request/error logs plus domain events (`hold_confl
 - A session identifies one user; demo sessions expire with their 24-hour synthetic accounts.
 - A booking group belongs to one user and one hold, and owns one or more ticket rows.
 - A ticket maps one passenger and one seat to one trip, priced from the hold's fare snapshot.
-- Cancellation checks session ownership, active status, and the snapshot policy windows before releasing only the relevant seat and recalculating group status.
+- Cancellation checks session ownership, active status, and the snapshot policy windows before releasing only the relevant seat.
