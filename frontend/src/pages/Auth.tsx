@@ -1,11 +1,12 @@
 import { useForm, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { Brand } from '../components/Brand'
 import { client } from '../lib/api'
+import { z } from '../lib/zod'
 import { getApiMessage } from '../lib/errors'
+import { useTitle } from '../lib/navigation'
 import { setSessionUser, useSession } from '../lib/session'
 import type { User } from '../types'
 
@@ -20,6 +21,7 @@ type AuthValues = z.infer<typeof registerSchema>
 
 export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const isRegister = mode === 'register'
+  useTitle(isRegister ? 'Create account' : 'Log in')
   const schema = isRegister ? registerSchema : loginSchema
   const location = useLocation()
   const queryClient = useQueryClient()
@@ -92,16 +94,26 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
           <form onSubmit={form.handleSubmit((values) => mutation.mutate(values))} noValidate>
             {isRegister && (
               <Field label="Your name" error={form.formState.errors.name?.message}>
-                <input {...form.register('name')} autoComplete="name" />
+                <input
+                  {...form.register('name')}
+                  autoComplete="name"
+                  aria-invalid={!!form.formState.errors.name}
+                />
               </Field>
             )}
             <Field label="Email address" error={form.formState.errors.email?.message}>
-              <input {...form.register('email')} type="email" autoComplete="email" />
+              <input
+                {...form.register('email')}
+                type="email"
+                autoComplete="email"
+                aria-invalid={!!form.formState.errors.email}
+              />
             </Field>
             <Field label="Password" error={form.formState.errors.password?.message}>
               <input
                 {...form.register('password')}
                 type="password"
+                aria-invalid={!!form.formState.errors.password}
                 autoComplete={isRegister ? 'new-password' : 'current-password'}
               />
             </Field>
@@ -133,7 +145,11 @@ function Field({ label, error, children }: { label: string; error?: string; chil
     <label className="field">
       <span>{label}</span>
       {children}
-      {error && <small className="form-error">{error}</small>}
+      {error && (
+        <small className="form-error" role="alert">
+          {error}
+        </small>
+      )}
     </label>
   )
 }

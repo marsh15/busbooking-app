@@ -1,13 +1,25 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { client } from '../lib/api'
 import { getApiCode } from '../lib/errors'
+import { formatDate, formatDuration, formatRupees } from '../lib/format'
+import { useTitle } from '../lib/navigation'
+import { ArrivalTime } from '../components/ArrivalTime'
 import type { TripCard } from '../types'
 import { Armchair, ArrowRight, BusFront, Clock3, Snowflake, Wifi } from 'lucide-react'
 
-const duration = (minutes: number) => `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+const fareCaps = [800, 1200, 1600]
+const filterLabels: Record<string, (value: string) => string> = {
+  busType: (value) => (value === 'SLEEPER' ? 'Sleeper' : 'Seater'),
+  isAc: (value) => (value === 'true' ? 'AC' : 'Non-AC'),
+  departure: (value) => value.charAt(0).toUpperCase() + value.slice(1),
+  maxPrice: (value) => `Up to ${formatRupees(Number(value))}`,
+}
+
 export function SearchPage() {
   const [params, setParams] = useSearchParams()
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const source = params.get('source') || ''
   const destination = params.get('destination') || ''
   const date = params.get('date') || ''
@@ -16,6 +28,18 @@ export function SearchPage() {
     queryFn: () => client.route(source, destination),
     enabled: Boolean(source && destination),
   })
+  // The stored names, so "bangalore" in the URL still reads as Bengaluru.
+  const from = route.data?.source.name ?? source
+  const to = route.data?.destination.name ?? destination
+  useTitle(from && to ? `${from} to ${to}` : 'Search')
+  const activeFilters = Object.entries(filterLabels).flatMap(([key, label]) => {
+    const value = params.get(key)
+    return value ? [{ key, label: label(value) }] : []
+  })
+  // The search assistant can ask for any cap, not only the ones listed.
+  const maxPrice = Number(params.get('maxPrice')) || 0
+  const caps =
+    maxPrice && !fareCaps.includes(maxPrice) ? [...fareCaps, maxPrice].sort((a, b) => a - b) : fareCaps
   const page = Math.max(1, Number(params.get('page')) || 1)
   const trips = useQuery({
     queryKey: ['trips', route.data?.id, date, params.toString()],
@@ -67,25 +91,51 @@ export function SearchPage() {
         <div>
           <p className="eyebrow">Your journey</p>
           <h1>
-            {source} <span>→</span> {destination}
+            {from} <span>→</span> {to}
           </h1>
           <p>
-            {date || 'Choose a date'} · {trips.data?.pagination.total ?? '—'} buses found
+            {date ? formatDate(date) : 'Any date'} · {trips.data?.pagination.total ?? '—'} buses found
           </p>
         </div>
-        <Link className="outline-button" to="/">
+        <Link
+          className="outline-button"
+          to={`/?${new URLSearchParams({ source: from, destination: to, ...(date ? { date } : {}) })}`}
+        >
           Modify search
         </Link>
       </div>
       <div className="results-layout">
-        <aside className="filters">
+        {activeFilters.length > 0 && (
+          <ul className="chips active-filters" aria-label="Active filters">
+            {activeFilters.map(({ key, label }) => (
+              <li key={key}>
+                <button type="button" aria-label={`Remove filter: ${label}`} onClick={() => update(key, '')}>
+                  {label} <span aria-hidden="true">×</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <button
+          type="button"
+          className="outline-button filters-toggle"
+          aria-expanded={filtersOpen}
+          aria-controls="search-filters"
+          onClick={() => setFiltersOpen((open) => !open)}
+        >
+          {filtersOpen ? 'Hide filters' : 'Filter and sort'}
+          {activeFilters.length > 0 && ` (${activeFilters.length} active)`}
+        </button>
+        <aside id="search-filters" className="filters" data-open={filtersOpen || undefined}>
           <h2>Refine results</h2>
           <label>
             Sort by
-            <select value={params.get('sort') || ''} onChange={(event) => update('sort', event.target.value)}>
-              <option value="">Recommended</option>
+            <select
+              value={params.get('sort') === 'price' ? 'price' : ''}
+              onChange={(event) => update('sort', event.target.value)}
+            >
+              <option value="">Earliest departure</option>
               <option value="price">Lowest fare</option>
-              <option value="departure">Earliest departure</option>
             </select>
           </label>
           <label>
@@ -122,14 +172,13 @@ export function SearchPage() {
           </label>
           <label>
             Max fare
-            <select
-              value={params.get('maxPrice') || ''}
-              onChange={(event) => update('maxPrice', event.target.value)}
-            >
+            <select value={maxPrice || ''} onChange={(event) => update('maxPrice', event.target.value)}>
               <option value="">Any price</option>
-              <option value="800">Up to ₹800</option>
-              <option value="1200">Up to ₹1,200</option>
-              <option value="1600">Up to ₹1,600</option>
+              {caps.map((cap) => (
+                <option value={cap} key={cap}>
+                  Up to {formatRupees(cap)}
+                </option>
+              ))}
             </select>
           </label>
           <button className="link-button" onClick={clearFilters}>
@@ -167,15 +216,26 @@ export function SearchPage() {
           )}
           {trips.data?.data.length === 0 && (
             <div className="empty-state">
-              <h2>No buses found for these filters.</h2>
+              <h2>
+                {activeFilters.length > 0
+                  ? 'No buses found for these filters.'
+                  : 'No buses found on this date.'}
+              </h2>
               <p>Try a different time, price, or travel date.</p>
-              <button className="primary" onClick={clearFilters}>
-                Clear filters
-              </button>
+              {activeFilters.length > 0 && (
+                <button className="primary" onClick={clearFilters}>
+                  Clear filters
+                </button>
+              )}{' '}
+              {date && (
+                <button className="outline-button" onClick={() => update('date', '')}>
+                  See all dates
+                </button>
+              )}
             </div>
           )}
           {trips.data?.data.map((trip) => (
-            <TripCardView key={trip.id} trip={trip} />
+            <TripCardView key={trip.id} trip={trip} showDate={!date} />
           ))}
           {trips.data && trips.data.pagination.total > trips.data.pagination.pageSize && (
             <nav className="pagination" aria-label="Search result pages">
@@ -199,7 +259,7 @@ export function SearchPage() {
     </main>
   )
 }
-function TripCardView({ trip }: { trip: TripCard }) {
+function TripCardView({ trip, showDate }: { trip: TripCard; showDate: boolean }) {
   return (
     <article className="trip-card">
       <div className="operator">
@@ -214,11 +274,14 @@ function TripCardView({ trip }: { trip: TripCard }) {
         </div>
       </div>
       <div className="timing">
+        {showDate && <small>{formatDate(trip.travelDate)}</small>}
         <b>{trip.departureTime}</b>
         <span>
-          <Clock3 /> {duration(trip.durationMinutes)}
+          <Clock3 /> {formatDuration(trip.durationMinutes)}
         </span>
-        <b>{trip.arrivalTime}</b>
+        <b>
+          <ArrivalTime trip={trip} />
+        </b>
       </div>
       <div className="trip-meta">
         <span>
@@ -231,7 +294,7 @@ function TripCardView({ trip }: { trip: TripCard }) {
         </span>
       </div>
       <div className="price">
-        <strong>₹{trip.fare.toLocaleString('en-IN')}</strong>
+        <strong>{formatRupees(trip.fare)}</strong>
         <span>per seat</span>
       </div>
       <Link className="primary" to={`/bus/${trip.busId}?tripId=${trip.id}`}>

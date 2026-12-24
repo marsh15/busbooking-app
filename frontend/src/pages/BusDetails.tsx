@@ -2,7 +2,10 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { client } from '../lib/api'
 import { getApiCode } from '../lib/errors'
+import { formatDate, formatDuration, formatRupees } from '../lib/format'
+import { useTitle } from '../lib/navigation'
 import { closingWindow, policyWindows } from '../lib/policy'
+import { ArrivalTime } from '../components/ArrivalTime'
 import { SeatMap } from '../components/SeatMap'
 import { useSelectedSeats, useSelection } from '../store'
 
@@ -19,6 +22,7 @@ export function BusDetailsPage() {
     // Keep the map honest while the traveller decides; pauses in a hidden tab.
     refetchInterval: 15_000,
   })
+  useTitle(trip.data ? `Choose seats on ${trip.data.busName}` : 'Choose seats')
   if (trip.isLoading)
     return (
       <main id="main-content" className="page-shell">
@@ -34,7 +38,12 @@ export function BusDetailsPage() {
               ? 'This trip has moved on.'
               : 'We couldn’t load this trip.'}
           </h1>
-          <Link className="primary inline" to="/">
+          {getApiCode(trip.error) !== 'TRIP_NOT_FOUND' && (
+            <button type="button" className="primary" onClick={() => void trip.refetch()}>
+              Try again
+            </button>
+          )}{' '}
+          <Link className="outline-button" to="/">
             Find another bus
           </Link>
         </div>
@@ -47,6 +56,7 @@ export function BusDetailsPage() {
     const seat = item.seats.find((candidate) => candidate.number === number)
     return seat?.status === 'AVAILABLE' || seat?.heldByYou
   })
+  const taken = picked.filter((number) => !selected.includes(number))
   return (
     <main id="main-content" className="page-shell">
       <div className="crumb">
@@ -63,7 +73,8 @@ export function BusDetailsPage() {
           <p className="eyebrow">{item.operator}</p>
           <h1>{item.busName}</h1>
           <p>
-            {item.busType.toLowerCase()} · {item.isAc ? 'Air conditioned' : 'Non-AC'} · {item.travelDate}
+            {item.busType.toLowerCase()} · {item.isAc ? 'Air conditioned' : 'Non-AC'} ·{' '}
+            {formatDate(item.travelDate)}
           </p>
         </div>
         <div className="journey-line">
@@ -71,21 +82,30 @@ export function BusDetailsPage() {
             {item.departureTime}
             <small>{item.route.source.name}</small>
           </b>
-          <span>
-            — {Math.floor(item.durationMinutes / 60)}h {item.durationMinutes % 60}m —
-          </span>
+          <span>— {formatDuration(item.durationMinutes)} —</span>
           <b>
-            {item.arrivalTime}
+            <span>
+              <ArrivalTime trip={item} />
+            </span>
             <small>{item.route.destination.name}</small>
           </b>
         </div>
       </section>
+      {/* Always present, so screen readers announce the message when it appears. */}
+      <div role="status">
+        {taken.length > 0 && (
+          <p className="seat-notice">
+            {taken.length === 1 ? `Seat ${taken[0]} was` : `Seats ${taken.join(', ')} were`} just taken by
+            another traveller. Choose another if you still need {taken.length === 1 ? 'it' : 'them'}.
+          </p>
+        )}
+      </div>
       <div className="detail-layout">
         <SeatMap seats={item.seats} selected={selected} onChange={(seats) => select(tripId, seats)} />
         <aside className="trip-summary">
           <p className="eyebrow">YOUR SELECTION</p>
           <h2>{selected.length ? selected.join(', ') : 'No seats yet'}</h2>
-          <p>₹{(item.fare * selected.length).toLocaleString('en-IN')} total</p>
+          <p>{formatRupees(item.fare * selected.length)} total</p>
           <button
             className="primary wide"
             disabled={!selected.length}

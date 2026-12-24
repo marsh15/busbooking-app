@@ -1,11 +1,11 @@
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query'
 import { getApiStatus } from './errors'
-import { setSessionUser } from './session'
+import { endSession } from './session'
 
 /** Any 401 means the session ended, wherever it surfaced. */
 export function createQueryClient() {
   const onError = (error: unknown) => {
-    if (getApiStatus(error) === 401) setSessionUser(queryClient, null)
+    if (getApiStatus(error) === 401) endSession(queryClient)
   }
   const queryClient: QueryClient = new QueryClient({
     queryCache: new QueryCache({ onError }),

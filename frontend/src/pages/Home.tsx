@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import heroImage from '../assets/voyagebus-hero.avif'
 import { client } from '../lib/api'
+import { formatRupees } from '../lib/format'
+import { useTitle } from '../lib/navigation'
 import type { ParsedSearch } from '../types'
 
 const istToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
@@ -21,12 +23,18 @@ function toSearch(values: Record<string, string | number | boolean | null>) {
 }
 
 export function HomePage() {
+  useTitle('Find buses')
   const navigate = useNavigate()
   // Read per visit: a tab left open overnight must not search yesterday.
   const [today] = useState(istToday)
-  const [source, setSource] = useState('Hyderabad')
-  const [destination, setDestination] = useState('Vijayawada')
-  const [date, setDate] = useState(today)
+  // "Modify search" brings the current journey along in the URL.
+  const [params] = useSearchParams()
+  const [source, setSource] = useState(params.get('source') || 'Hyderabad')
+  const [destination, setDestination] = useState(params.get('destination') || 'Vijayawada')
+  const [date, setDate] = useState(() => {
+    const requested = params.get('date') ?? ''
+    return requested >= today ? requested : today
+  })
   const [query, setQuery] = useState('')
   const [parsed, setParsed] = useState<ParsedSearch | null>(null)
   const [searchError, setSearchError] = useState('')
@@ -215,6 +223,9 @@ export function HomePage() {
             The search assistant is unavailable right now. Try the regular search above.
           </p>
         )}
+        <p className="sr-only" role="status">
+          {parsed && !parser.isPending ? 'Trip details are ready. Review them before searching.' : ''}
+        </p>
         {parsed && (
           <div className="parsed-result">
             <div>
@@ -254,7 +265,7 @@ export function HomePage() {
                   parsed.timePreference,
                   parsed.busType?.toLowerCase(),
                   parsed.isAc === null ? null : parsed.isAc ? 'AC' : 'Non-AC',
-                  parsed.maxPrice ? `Under ₹${parsed.maxPrice}` : null,
+                  parsed.maxPrice ? `Under ${formatRupees(parsed.maxPrice)}` : null,
                 ]
                   .filter(Boolean)
                   .map((value) => (
