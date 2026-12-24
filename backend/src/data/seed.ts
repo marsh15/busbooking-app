@@ -4,17 +4,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { prisma } from './prisma.js'
 import { addDays, istDate } from '../utils/ist.js'
 import { retiredDemoAccounts } from '../config/retired-demo.js'
+import { cities } from '../services/cities.js'
 
-const cities = [
-  'Hyderabad',
-  'Vijayawada',
-  'Bengaluru',
-  'Chennai',
-  'Coimbatore',
-  'Kochi',
-  'Thiruvananthapuram',
-  'Visakhapatnam',
-]
 const pairs: Array<[string, string]> = [
   ['Hyderabad', 'Vijayawada'],
   ['Hyderabad', 'Bengaluru'],
@@ -80,6 +71,11 @@ const buses = [
   },
 ]
 
+const clockAfter = (time: string, minutes: number) => {
+  const total = Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) + minutes
+  return `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+
 const stableId = (kind: string, key: string) => {
   // Keep the original namespace so a product rename never duplicates existing seeded rows.
   const hex = createHash('sha256').update(`smartbus:${kind}:${key}`).digest('hex').slice(0, 32).split('')
@@ -122,7 +118,7 @@ export async function seedDemoData(seedDate = process.env.SEED_DATE || istDate()
   }
 
   // Everything below is bulk-inserted with skipDuplicates: seeded rows are
-  // deterministic, existing rows are never modified, and ten-ish round trips
+  // deterministic, existing rows are left as they are, and ten-ish round trips
   // finish in a couple of seconds even with a cross-region database. Order
   // matters: each batch only references tables inserted in earlier batches.
   await prisma.city.createMany({
@@ -174,6 +170,8 @@ export async function seedDemoData(seedDate = process.env.SEED_DATE || istDate()
         const bus = buses[(routeIndex + day * 2 + slot) % buses.length]!
         const tripKey = `${pairs[routeIndex]![0]}:${pairs[routeIndex]![1]}:${travelDate}:${slot}`
         tripKeys.push(tripKey)
+        const departureTime = slot === 0 ? '07:30' : '21:15'
+        const durationMinutes = 300 + (routeIndex % 3) * 55
         trips.push({
           id: stableId('trip', tripKey),
           routeId: stableId('route', `${pairs[routeIndex]![0]}:${pairs[routeIndex]![1]}`),
@@ -183,11 +181,9 @@ export async function seedDemoData(seedDate = process.env.SEED_DATE || istDate()
             operators.find((operator) => operator.name === bus.operatorName)!.policyKey,
           ),
           travelDate: new Date(`${travelDate}T00:00:00.000Z`),
-          departureTime: slot === 0 ? '07:30' : '21:15',
-          arrivalTime:
-            `${slot === 0 ? 12 + (routeIndex % 3) : 2 + (routeIndex % 3)}`.padStart(2, '0') +
-            `:${slot === 0 ? '15' : '45'}`,
-          durationMinutes: 300 + (routeIndex % 3) * 55,
+          departureTime,
+          arrivalTime: clockAfter(departureTime, durationMinutes),
+          durationMinutes,
           isDemo: true,
           fare: 480 + routeIndex * 120 + (bus.type === 'SLEEPER' ? 360 : 0) + (bus.isAc ? 180 : 0),
         })
@@ -195,6 +191,22 @@ export async function seedDemoData(seedDate = process.env.SEED_DATE || istDate()
     }
   }
   await prisma.trip.createMany({ data: trips, skipDuplicates: true })
+  // Trips seeded before arrival times were calculated contradict their own
+  // duration. This is the one correction made to existing rows.
+  const timetable = new Map(
+    trips.map(({ departureTime, durationMinutes, arrivalTime }) => [
+      `${departureTime}/${durationMinutes}`,
+      { departureTime, durationMinutes, arrivalTime },
+    ]),
+  )
+  await Promise.all(
+    [...timetable.values()].map(({ departureTime, durationMinutes, arrivalTime }) =>
+      prisma.trip.updateMany({
+        where: { isDemo: true, departureTime, durationMinutes, arrivalTime: { not: arrivalTime } },
+        data: { arrivalTime },
+      }),
+    ),
+  )
 
   const seats: Array<{
     id: string

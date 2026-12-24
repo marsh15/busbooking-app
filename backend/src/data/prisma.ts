@@ -20,6 +20,9 @@ const adapter = new PrismaMariaDb({
   password: decodeURIComponent(databaseUrl.password),
   database: decodeURIComponent(databaseUrl.pathname.slice(1)),
   ssl: useTls,
+  // MySQL 8 sends its public key to protect the first password login after a
+  // restart. Accept it only from this machine, where nobody can swap the key.
+  allowPublicKeyRetrieval: !useTls && ['localhost', '127.0.0.1'].includes(databaseUrl.hostname),
   // The driver gives up on a new connection after 1s by default, which a
   // cross-region TLS handshake to a waking cloud database can exceed.
   connectTimeout: 10_000,

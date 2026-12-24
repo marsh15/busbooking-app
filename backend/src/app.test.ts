@@ -4,7 +4,7 @@ import argon2 from 'argon2'
 
 // supertest v7 no longer exports TestAgent; derive it from the factory.
 type Agent = ReturnType<typeof request.agent>
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { app, setStarting } from './app.js'
 import { istDate, istTime } from './utils/ist.js'
 import { prisma } from './data/prisma.js'
@@ -29,7 +29,8 @@ beforeEach(async () => {
   })
   await prisma.seatHold.deleteMany({ where: { trip: { travelDate: { in: seedDates } } } })
   await prisma.user.deleteMany({
-    where: { email: { not: 'demo@voyagebus.in' }, isDemo: false },
+    // Only accounts these tests create: this may be someone's development database.
+    where: { email: { endsWith: '@example.com' }, isDemo: false },
   })
   await prisma.seat.updateMany({
     where: { trip: { travelDate: { in: seedDates } } },
@@ -41,6 +42,19 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
   it.each(retiredDemoAccounts)(
     'retires shared demo $id without deleting its account',
     async ({ id, email }) => {
+      // Two retired accounts share an email. Set the other one aside, and put
+      // everything back afterwards: this may be someone's development database.
+      const existed = await prisma.user.findUnique({ where: { id } })
+      const holder = await prisma.user.findFirst({ where: { email, NOT: { id } } })
+      if (holder)
+        await prisma.user.update({
+          where: { id: holder.id },
+          data: { email: `set-aside-${holder.id}@voyagebus.invalid` },
+        })
+      onTestFinished(async () => {
+        if (!existed) await prisma.user.deleteMany({ where: { id } })
+        if (holder) await prisma.user.update({ where: { id: holder.id }, data: { email } })
+      })
       await prisma.user.upsert({
         where: { id },
         create: {
@@ -121,6 +135,34 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
       .send('{"email":')
       .expect(400)
     expect(malformed.body.error.code).toBe('MALFORMED_JSON')
+    const oversized = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'x'.repeat(150_000) })
+      .expect(413)
+    expect(oversized.body.error.code).toBe('PAYLOAD_TOO_LARGE')
+    const undecodable = await request(app).get('/api/buses/trip/%E0%A4%A').expect(400)
+    expect(undecodable.body.error.code).toBe('BAD_REQUEST')
+  })
+
+  it('finds a route by the everyday name of a city', async () => {
+    const route = await request(app)
+      .get('/api/routes/search')
+      .query({ source: ' hyd ', destination: 'Bangalore' })
+      .expect(200)
+    expect(route.body.data).toMatchObject({
+      source: { name: 'Hyderabad' },
+      destination: { name: 'Bengaluru' },
+    })
+  })
+
+  it('seeds trips whose arrival time matches their duration, and corrects older ones', async () => {
+    await prisma.trip.updateMany({ where: { travelDate: seedDates[0]! }, data: { arrivalTime: '12:34' } })
+    await seedDemoData(seedDate)
+    const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3))
+    const trips = await prisma.trip.findMany({ where: { travelDate: { in: seedDates } } })
+    expect(trips).toHaveLength(84)
+    for (const trip of trips)
+      expect((minutes(trip.departureTime) + trip.durationMinutes) % (24 * 60)).toBe(minutes(trip.arrivalTime))
   })
 
   it('persists registration and rejects a duplicate email', async () => {
@@ -425,6 +467,26 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
         })
       ).status,
     ).toBe('AVAILABLE')
+  })
+
+  it('leaves one active hold when a traveller sends two requests at once', async () => {
+    const traveller = await signedInAgent('double-hold@example.com')
+    const trip = await firstTrip()
+    const responses = await Promise.all(
+      [['1A', '1B'], ['2A', '2B'], ['3A']].map((seatNumbers) =>
+        traveller.agent
+          .post('/api/holds')
+          .set('x-csrf-token', traveller.csrf)
+          .send({ tripId: trip.id, seatNumbers }),
+      ),
+    )
+    expect(responses.map(({ status }) => status)).toEqual([201, 201, 201])
+    expect(await prisma.seatHold.count({ where: { tripId: trip.id, status: 'ACTIVE' } })).toBe(1)
+    const active = await prisma.seatHold.findFirstOrThrow({
+      where: { tripId: trip.id, status: 'ACTIVE' },
+      include: { seats: true },
+    })
+    expect(await prisma.seat.count({ where: { tripId: trip.id, status: 'HELD' } })).toBe(active.seats.length)
   })
 
   it('treats an expired hold as logically available to another traveller without a cleanup job', async () => {

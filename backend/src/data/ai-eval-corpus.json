@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "description": "Local evaluation corpus for search parsing: route/date/filter extraction against the offline fallback parser. When the corpus changes in a way that alters expectations, bump version.",
   "cases": [
     {
@@ -65,7 +65,7 @@
       "expect": {
         "source": null,
         "destination": null,
-        "warningCount": 1
+        "warningCount": 2
       }
     },
     {
@@ -110,6 +110,95 @@
         "source": "Kochi",
         "destination": "Thiruvananthapuram",
         "date": "day after tomorrow"
+      }
+    },
+    {
+      "input": "Kochi to Trivandrum tomorrow non a/c max 900",
+      "expect": {
+        "source": "Kochi",
+        "destination": "Thiruvananthapuram",
+        "date": "tomorrow",
+        "isAc": false,
+        "maxPrice": 900,
+        "warningCount": 0
+      }
+    },
+    {
+      "input": "air-conditioned bus hyderabad to bangalore up to ₹1,500 today",
+      "expect": {
+        "date": "today",
+        "isAc": true,
+        "maxPrice": 1500
+      }
+    },
+    {
+      "input": "vizag to hyd, I do not want AC, evening under 2k",
+      "expect": {
+        "isAc": false,
+        "timePreference": "evening",
+        "maxPrice": 2000
+      }
+    },
+    {
+      "input": "Chennai to Coimbatore within Rs 1,000 tonight.",
+      "expect": {
+        "date": "today",
+        "timePreference": "night",
+        "maxPrice": 1000
+      }
+    },
+    {
+      "input": "Chennai to Coimbatore next friday below 1000",
+      "expect": {
+        "date": null,
+        "maxPrice": 1000,
+        "warningCount": 1
+      }
+    },
+    {
+      "input": "Hyderabad to Vijayawada tomorrow in under 6 hours",
+      "expect": {
+        "date": "tomorrow",
+        "maxPrice": null
+      }
+    },
+    {
+      "input": "Hyderabad to Vijayawada under 1000 day after tomorrow",
+      "expect": {
+        "date": "day after tomorrow",
+        "maxPrice": 1000
+      }
+    },
+    {
+      "input": "Hyderabad to Vijayawada tomorrow max 2 seats",
+      "expect": {
+        "maxPrice": null
+      }
+    },
+    {
+      "input": "Kochi to Trivandrum up to 3 people under 900",
+      "expect": {
+        "maxPrice": 900
+      }
+    },
+    {
+      "input": "Kochi to Trivandrum under 6-hour journey",
+      "expect": {
+        "maxPrice": null
+      }
+    },
+    {
+      "input": "Chennai to Coimbatore under 1000 seater, I don't need AC",
+      "expect": {
+        "busType": "SEATER",
+        "isAc": false,
+        "maxPrice": 1000
+      }
+    },
+    {
+      "input": "Chennai to Coimbatore AC not required",
+      "expect": {
+        "isAc": false
       }
     }
   ]

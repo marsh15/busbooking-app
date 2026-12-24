@@ -23,6 +23,8 @@ afterEach(() => {
 })
 
 describe('OpenAI search parsing', () => {
+  const noDate = 'We could not read a travel date. Check the date before searching.'
+
   it('reads the text nested in a raw Responses API body', async () => {
     respondWith({
       output: [
@@ -33,7 +35,7 @@ describe('OpenAI search parsing', () => {
     expect(await parseSearch('AC bus Kochi to Trivandrum')).toEqual({
       ...fields,
       provider: 'openai',
-      warnings: [],
+      warnings: [noDate],
     })
   })
 
@@ -41,7 +43,11 @@ describe('OpenAI search parsing', () => {
     respondWith({ output: [] })
     const result = await parseSearch('somewhere sunny')
     expect(result.provider).toBe('fallback')
-    expect(result.warnings).toHaveLength(2)
+    expect(result.warnings).toEqual([
+      'AI parsing was unavailable, so we used the offline trip parser.',
+      'Add both a source and destination to see matching buses.',
+      noDate,
+    ])
   })
 
   it('gives the provider a deadline so a hung call cannot hang the search', async () => {

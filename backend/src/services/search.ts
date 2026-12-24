@@ -4,6 +4,7 @@ import { prisma } from '../data/prisma.js'
 import { routeDto, tripCardDto, tripCardInclude } from '../data/dto.js'
 import type { tripSearchSchema } from '../validators.js'
 import { istDate, istTime } from '../utils/ist.js'
+import { cityNames } from './cities.js'
 
 type SearchFilters = z.infer<typeof tripSearchSchema>
 
@@ -21,11 +22,14 @@ export async function listRoutes() {
   return routes.map(routeDto)
 }
 
+/** "Bangalore" and "Bengaluru" are the same stop, typed or parsed. */
+const storedCity = (name: string) => cityNames.get(name.trim().toLowerCase()) ?? name.trim()
+
 export async function findRoute(source: string, destination: string) {
   const route = await prisma.route.findFirst({
     where: {
-      source: { name: source.trim().toLowerCase() },
-      destination: { name: destination.trim().toLowerCase() },
+      source: { name: storedCity(source) },
+      destination: { name: storedCity(destination) },
     },
     include: { source: true, destination: true },
   })

@@ -78,6 +78,11 @@ export async function createHold(userId: string, tripId: string, seatNumbers: st
     if (hasDeparted(trip))
       throw new ApiError(409, 'TRIP_DEPARTED', 'This trip has already departed. Please pick a later date.')
 
+    // One hold at a time per traveller. Without this lock, two simultaneous
+    // requests would not see each other's hold and both would stay active.
+    const owner = await tx.$queryRaw<unknown[]>`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`
+    if (!owner.length) throw new ApiError(401, 'UNAUTHENTICATED', 'Please sign in to continue.')
+
     // A fresh hold on the same trip replaces the traveller's previous one.
     const previous = await tx.seatHold.findMany({
       where: { userId, tripId, status: 'ACTIVE' },
