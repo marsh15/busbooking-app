@@ -201,6 +201,14 @@ describe.sequential('VoyageBus API with MySQL persistence', () => {
     const second = await secondAgent.post('/api/auth/demo').set('x-csrf-token', secondCsrf).send().expect(201)
     expect(second.body.data.user.id).not.toBe(first.body.data.user.id)
 
+    // A demo account has no password, so its email can never be used to log in.
+    const login = await secondAgent
+      .post('/api/auth/login')
+      .set('x-csrf-token', secondCsrf)
+      .send({ email: user.email, password: 'test-only-password' })
+      .expect(401)
+    expect(login.body.error.code).toBe('INVALID_CREDENTIALS')
+
     // The session token itself expires with the account, so an expired demo
     // session cannot outlive its account and reach bookings.
     const setCookieHeader = first.headers['set-cookie']
