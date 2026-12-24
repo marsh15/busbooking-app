@@ -63,6 +63,9 @@ test('the booking journey works on a narrow mobile viewport', async ({ page }) =
   await startDemoFromCheckout(page)
 
   await expect(page.getByRole('timer')).toBeVisible()
+  // The form keeps the page margin instead of touching the screen edge.
+  const field = await page.getByLabel('Full name').boundingBox()
+  expect(field!.x).toBeGreaterThanOrEqual(16)
   await page.getByLabel('Full name').nth(0).fill('Mobile Traveller')
   await page.getByRole('button', { name: /Confirm simulated payment/ }).click()
 
@@ -75,15 +78,21 @@ test('a first-time visitor can use the search assistant straight away', async ({
     .getByLabel('Describe your trip')
     .fill('AC sleeper from Hyderabad to Bengaluru tomorrow night under ₹1,200')
   await page.getByRole('button', { name: 'Review trip' }).click()
-  await expect(page.getByText('Under ₹1200')).toBeVisible()
+  await expect(page.getByText('Under ₹1,200', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Show buses' }).click()
   await expect(page.getByRole('heading', { name: /Hyderabad.*Bengaluru/ })).toBeVisible()
 })
 
 test('deep links load, and no page breaks the content security policy', async ({ page }) => {
   const problems: string[] = []
-  page.on('console', (message) => {
-    if (/Content Security Policy/i.test(message.text())) problems.push(message.text())
+  // Listen for the browser's own event. Console wording varies, and a blocked
+  // `eval` that the page catches is easy to miss there.
+  await page.exposeFunction('reportViolation', (text: string) => problems.push(text))
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (event) => {
+      const { reportViolation } = window as unknown as { reportViolation: (text: string) => void }
+      reportViolation(`${event.violatedDirective} ${event.blockedURI} ${event.sourceFile}`)
+    })
   })
   page.on('pageerror', (error) => problems.push(error.message))
 
@@ -93,6 +102,8 @@ test('deep links load, and no page breaks the content security policy', async ({
   await expect(page.getByRole('heading', { name: 'Where are you heading?' })).toBeVisible()
   await page.goto('/my-bookings')
   await expect(page).toHaveURL(/\/login/)
+  await expect(page.getByLabel('Password')).toBeVisible()
+  await expect(page).toHaveTitle('Log in · VoyageBus')
   await page.goto('/no-such-page')
   await expect(page.getByText('This stop isn’t on our route.')).toBeVisible()
   expect(problems).toEqual([])
@@ -126,8 +137,33 @@ test('a ticket can be cancelled with the keyboard, and an ended session asks to 
   await expect(confirm).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByText('CANCELLED', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /^VB/ })).toBeFocused()
+  await expect(page.getByText(/The ticket for seat .* is cancelled\./)).toBeAttached()
 
   await page.context().clearCookies()
   await page.reload()
   await expect(page).toHaveURL(/\/login/)
+})
+
+test('filters stay out of the way on a phone, and a new account can log out to the home page', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/search?source=hyd&destination=bangalore&maxPrice=1000')
+  await expect(page.getByRole('heading', { name: 'Hyderabad → Bengaluru' })).toBeVisible()
+  await expect(page.getByLabel('Max fare')).toBeHidden()
+  await page.getByRole('button', { name: 'Filter and sort (1 active)' }).click()
+  await expect(page.getByLabel('Max fare')).toBeVisible()
+
+  // Registers instead of using a demo session, which is limited to 8 in 15 minutes.
+  await page.goto('/my-bookings')
+  await page.getByRole('link', { name: 'Create one' }).click()
+  await page.getByLabel('Your name').fill('Asha Rao')
+  await page.getByLabel('Email address').fill(`e2e-${crypto.randomUUID()}@example.com`)
+  await page.getByLabel('Password').fill('test-only-password')
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.getByRole('heading', { name: 'No trips booked yet.' })).toBeVisible()
+  await page.getByRole('button', { name: 'Log out' }).click()
+  await expect(page.getByRole('link', { name: 'Log in' })).toBeVisible()
+  await expect(page).toHaveURL('/')
 })

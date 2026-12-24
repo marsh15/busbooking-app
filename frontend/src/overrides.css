@@ -12,6 +12,9 @@
   --danger: #ad352a;
   --focus: #0f766e;
   --shadow-float: 0 16px 32px rgba(16, 47, 69, 0.1);
+
+  /* Shows below the footer when a page is shorter than the window. */
+  background: var(--page);
 }
 
 html {
@@ -320,9 +323,43 @@ input[aria-invalid='true'] {
   font-size: 0.78rem;
 }
 
+.crumb a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.active-filters {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.active-filters button {
+  padding: 4px 12px;
+  border: 1px solid #b8d3cc;
+  border-radius: 22px;
+  color: #1d5d53;
+  background: var(--surface);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.active-filters button:hover {
+  border-color: var(--voyage-teal);
+}
+
+.seat-notice {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  color: #76271f;
+  background: #fff5f3;
+  font-size: 0.9rem;
+}
+
 .chips span,
-.selection-count,
-.seat-pill {
+.selection-count {
   border-color: #b8d3cc;
   color: #1d5d53;
   background: #f7fbfa;
@@ -366,8 +403,6 @@ input[aria-invalid='true'] {
 .filters,
 .seat-section,
 .trip-summary,
-.passenger-card,
-.fare-card,
 .booking-group {
   border-color: var(--line);
   background: var(--surface);
@@ -386,6 +421,47 @@ input[aria-invalid='true'] {
 
 .trip-meta span:first-child {
   color: var(--voyage-teal-deep);
+}
+
+/* Icons sit beside their label. Tailwind's reset makes every svg a block. */
+.trip-card svg {
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 3px;
+  vertical-align: -0.2em;
+}
+
+.operator-icon svg {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+}
+
+.trip-card .primary {
+  white-space: nowrap;
+}
+
+.timing small {
+  grid-column: 1 / -1;
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.next-day {
+  margin-left: 2px;
+  color: var(--muted);
+  font-size: 0.7em;
+  font-weight: 700;
+}
+
+.bus-header .next-day {
+  color: #c7d6d8;
+}
+
+.filters-toggle {
+  display: none;
 }
 
 .seat-grid {
@@ -608,6 +684,14 @@ footer strong {
     position: static;
   }
 
+  .filters-toggle {
+    display: inline-flex;
+  }
+
+  .filters:not([data-open]) {
+    display: none;
+  }
+
   .mobile-nav {
     position: fixed;
     right: 12px;
@@ -762,6 +846,57 @@ footer strong {
   margin-bottom: 24px;
 }
 
+.checkout-header h1 {
+  margin: 0 0 6px;
+  font-size: 40px;
+}
+
+.checkout-page h2 {
+  margin: 0 0 6px;
+  font-size: 1.25rem;
+}
+
+.checkout-page form > .muted {
+  margin: 0 0 16px;
+}
+
+.checkout-page form > .micro {
+  margin: 14px 0 0;
+}
+
+.checkout-page dl {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 18px;
+  font-size: 0.92rem;
+}
+
+.checkout-page dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.checkout-page dt {
+  color: var(--muted);
+}
+
+.checkout-page dd {
+  margin: 0;
+  text-align: right;
+}
+
+.checkout-page .total-row {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.checkout-page .total-row dt {
+  color: var(--ink);
+}
+
 .hold-countdown {
   display: flex;
   flex-direction: column;
@@ -774,7 +909,7 @@ footer strong {
 }
 
 .hold-countdown small {
-  color: var(--muted);
+  color: var(--ink);
   font-size: 0.72rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -858,6 +993,10 @@ button.ghost:hover:not(:disabled) {
 }
 
 @media (max-width: 560px) {
+  .checkout-header h1 {
+    font-size: 34px;
+  }
+
   .passenger-row {
     grid-template-columns: 1fr;
   }

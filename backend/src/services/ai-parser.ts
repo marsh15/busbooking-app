@@ -1,6 +1,7 @@
 import { addDays, istDate } from '../utils/ist.js'
 import { z } from 'zod'
 import { logger } from '../config/logger.js'
+import { cities, cityNames } from './cities.js'
 
 export interface ParsedSearch {
   source: string | null
@@ -13,29 +14,17 @@ export interface ParsedSearch {
   provider: 'fallback' | 'openai'
   warnings: string[]
 }
-const cities = [
-  'Hyderabad',
-  'Vijayawada',
-  'Bengaluru',
-  'Chennai',
-  'Coimbatore',
-  'Kochi',
-  'Thiruvananthapuram',
-  'Visakhapatnam',
-]
-const aliases: Record<string, string> = {
-  bangalore: 'Bengaluru',
-  trivandrum: 'Thiruvananthapuram',
-  vizag: 'Visakhapatnam',
-  hyd: 'Hyderabad',
-  cochin: 'Kochi',
-}
-const cityNames = new Map([
-  ...cities.map((city) => [city.toLowerCase(), city] as const),
-  ...Object.entries(aliases),
-])
 const cityPattern = new RegExp(`\\b(?:${[...cityNames.keys()].join('|')})\\b`, 'g')
-const MISSING_CITY_WARNING = 'Add both a source and destination to see matching buses.'
+
+/** What the traveller still has to check. Shared by both parsers. */
+const warningsFor = ({
+  source,
+  destination,
+  date,
+}: Pick<ParsedSearch, 'source' | 'destination' | 'date'>) => [
+  ...(source && destination ? [] : ['Add both a source and destination to see matching buses.']),
+  ...(date ? [] : ['We could not read a travel date. Check the date before searching.']),
+]
 
 /**
  * Reads direction from the word before each city ("to Chennai from Bengaluru"),
@@ -60,25 +49,44 @@ function dateIn(query: string) {
   return null
 }
 
+// A number followed by one of these counts something other than rupees. "1000 day
+// after tomorrow" is the exception: there the word starts a date.
+const OTHER_UNITS = String.raw`(?:h|hrs?|hours?|mins?|minutes?|days?(?!\s+after)|seats?|people|persons?|pax|passengers?|adults?|travell?ers?|kms?|stops?)\b`
+const priceCap = new RegExp(
+  String.raw`\b(?:under|below|less than|within|up ?to|at most|max(?:imum)?)\s*(?:₹|rs\.?|inr)?\s*` +
+    String.raw`(\d[\d,]*(?:\.\d+)?)(?![\d.]*\d)\s*(k\b)?(?![\s-]*${OTHER_UNITS})`,
+)
+
 function maxPriceIn(query: string) {
+  const match = priceCap.exec(query)
+  if (!match) return null
   // Indian and western digit grouping both use commas: ₹1,200 or ₹1,00,000.
-  const amount = /(?:under|below|less than)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*)/.exec(query)?.[1]
-  return Number(amount?.replaceAll(',', '')) || null
+  return Math.round(Number(match[1]!.replaceAll(',', '')) * (match[2] ? 1_000 : 1)) || null
+}
+
+const AC = String.raw`(?:ac|a\/c|air[- ]?condition(?:ed|ing))\b`
+const withoutAc = new RegExp(
+  String.raw`\b(?:non|no|without|(?:not|don['’]?t) (?:want|need)|no need (?:for|of))[\s-]*(?:an? )?${AC}` +
+    String.raw`|\b${AC} (?:is )?not (?:required|needed|necessary)`,
+)
+const withAc = new RegExp(String.raw`\b${AC}`)
+
+function acIn(query: string) {
+  if (withoutAc.test(query)) return false
+  return withAc.test(query) ? true : null
 }
 
 export function parseSearchFallback(query: string): ParsedSearch {
   const clean = query.toLowerCase()
-  const { source, destination } = journeyIn(clean)
+  const journey = { ...journeyIn(clean), date: dateIn(clean) }
   return {
-    source,
-    destination,
-    date: dateIn(clean),
+    ...journey,
     timePreference: /morning|afternoon|evening|night/.exec(clean)?.[0] ?? null,
     busType: clean.includes('sleeper') ? 'SLEEPER' : clean.includes('seater') ? 'SEATER' : null,
-    isAc: /non[- ]?ac|without ac/.test(clean) ? false : /\bac\b|air ?conditioned/.test(clean) ? true : null,
+    isAc: acIn(clean),
     maxPrice: maxPriceIn(clean),
     provider: 'fallback',
-    warnings: source && destination ? [] : [MISSING_CITY_WARNING],
+    warnings: warningsFor(journey),
   }
 }
 
@@ -145,7 +153,7 @@ export async function parseSearch(query: string): Promise<ParsedSearch> {
     return {
       ...fields,
       provider: 'openai',
-      warnings: fields.source && fields.destination ? [] : [MISSING_CITY_WARNING],
+      warnings: warningsFor(fields),
     }
   } catch (error) {
     // Structured fallback event; the raw search text never enters telemetry.

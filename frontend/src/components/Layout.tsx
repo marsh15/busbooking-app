@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { client } from '../lib/api'
+import { useScrollToTop } from '../lib/navigation'
 import { useLogout, useSession } from '../lib/session'
 import { useSelection } from '../store'
 import { Brand } from './Brand'
@@ -12,13 +13,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const logout = useLogout()
   const config = useQuery({ queryKey: ['config'], queryFn: client.config, staleTime: Infinity })
 
+  useScrollToTop()
+
   function logOut() {
-    logout.mutate(undefined, {
-      onSuccess: () => {
-        clearSelection()
-        navigate('/')
-      },
-    })
+    // Leave first: a protected page left open would answer the sign-out by
+    // sending the traveller to the login page.
+    navigate('/')
+    logout.mutate(undefined, { onSuccess: clearSelection })
   }
 
   return (

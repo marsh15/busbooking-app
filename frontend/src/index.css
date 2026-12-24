@@ -8,7 +8,7 @@
 }
 .pagination span {
   font-size: 13px;
-  color: #637584;
+  color: var(--muted);
 }
 :root {
   font-family:
@@ -164,7 +164,7 @@ a {
   color: #f7bd83;
 }
 .muted {
-  color: #667789;
+  color: var(--muted);
   font-size: 14px;
   line-height: 1.6;
 }
@@ -181,7 +181,7 @@ h1 {
 }
 footer {
   border-top: 1px solid #eadfce;
-  color: #6c7982;
+  color: var(--muted);
   font-size: 12px;
   padding: 26px;
   text-align: center;
@@ -209,55 +209,6 @@ footer {
   font-size: 18px;
   max-width: 480px;
   line-height: 1.55;
-}
-.route-art {
-  position: relative;
-  min-height: 270px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 190px 190px 0 0;
-  background: #194158;
-  overflow: hidden;
-}
-.sun {
-  position: absolute;
-  width: 75px;
-  height: 75px;
-  background: #f9ad54;
-  border-radius: 50%;
-  right: 77px;
-  top: 35px;
-}
-.hill {
-  position: absolute;
-  bottom: -70px;
-  border-radius: 50% 50% 0 0;
-}
-.hill-one {
-  width: 370px;
-  height: 210px;
-  background: #4e827b;
-  left: -75px;
-}
-.hill-two {
-  width: 340px;
-  height: 175px;
-  background: #285d61;
-  right: -120px;
-}
-.bus-illustration {
-  position: absolute;
-  bottom: 59px;
-  left: 28%;
-  width: 185px;
-  height: 78px;
-  background: #f7bd6d;
-  border-radius: 25px 12px 12px 25px;
-  border: 8px solid #f9dfae;
-  color: #17344a;
-  font-size: 42px;
-  letter-spacing: 55px;
-  padding: 16px 17px;
-  white-space: nowrap;
 }
 .search-panel {
   max-width: 1100px;
@@ -322,7 +273,7 @@ footer {
   margin-top: 21px;
   font-size: 12px;
   align-items: center;
-  color: #677687;
+  color: var(--muted);
 }
 .popular button {
   background: #f6eee3;
@@ -347,7 +298,7 @@ footer {
   margin-bottom: 10px;
 }
 .ai-search p:not(.eyebrow) {
-  color: #657483;
+  color: var(--muted);
   line-height: 1.55;
 }
 .ai-input {
@@ -391,34 +342,6 @@ footer {
   font-size: 12px;
   color: #79472e;
 }
-.trust-row {
-  max-width: 1000px;
-  margin: 80px auto 0;
-  display: flex;
-  align-items: center;
-  gap: 40px;
-  padding: 24px;
-  border-top: 1px solid #eadfce;
-  border-bottom: 1px solid #eadfce;
-}
-.trust-row > div {
-  display: grid;
-  gap: 3px;
-}
-.trust-row b {
-  font:
-    28px Georgia,
-    serif;
-}
-.trust-row span {
-  font-size: 12px;
-  color: #71808a;
-}
-.trust-row a {
-  margin-left: auto;
-  font-weight: 750;
-  color: #d7642d;
-}
 .page-shell {
   max-width: 1140px;
   margin: 0 auto;
@@ -426,7 +349,7 @@ footer {
 }
 .crumb {
   font-size: 13px;
-  color: #6d7d85;
+  color: var(--muted);
   margin-bottom: 28px;
 }
 .crumb a {
@@ -456,7 +379,7 @@ footer {
 .search-title p,
 .bus-header p,
 .booking-header p {
-  color: #637584;
+  color: var(--muted);
   margin: 0;
 }
 .results-layout {
@@ -517,7 +440,7 @@ footer {
 .operator p,
 .trip-meta {
   font-size: 12px;
-  color: #6b7a86;
+  color: var(--muted);
   margin: 0;
 }
 .timing {
@@ -527,9 +450,10 @@ footer {
   align-items: center;
   font-size: 14px;
 }
-.timing span {
+.timing > span {
+  white-space: nowrap;
   text-align: center;
-  color: #7a8790;
+  color: var(--muted);
   font-size: 11px;
   border-bottom: 1px solid #aababe;
   padding-bottom: 3px;
@@ -551,7 +475,7 @@ footer {
 }
 .price span {
   font-size: 11px;
-  color: #7a8790;
+  color: var(--muted);
 }
 .card-skeleton,
 .detail-skeleton {
@@ -580,7 +504,7 @@ footer {
   font-size: 28px;
 }
 .empty-state p {
-  color: #6d7d85;
+  color: var(--muted);
   margin-bottom: 20px;
 }
 .bus-header {
@@ -615,8 +539,7 @@ footer {
   font-size: 12px;
   color: #dfe8e7;
 }
-.detail-layout,
-.checkout-layout {
+.detail-layout {
   display: grid;
   grid-template-columns: 1.35fr 0.65fr;
   gap: 26px;
@@ -624,8 +547,6 @@ footer {
 }
 .seat-section,
 .trip-summary,
-.passenger-card,
-.fare-card,
 .booking-group {
   background: #fffdf9;
   border: 1px solid #eadfce;
@@ -641,8 +562,7 @@ footer {
 .trip-summary h2 {
   font-size: 25px;
 }
-.selection-count,
-.seat-pill {
+.selection-count {
   background: #f5ece0;
   color: #8c4f2e;
   border-radius: 16px;
@@ -655,7 +575,7 @@ footer {
   gap: 14px;
   flex-wrap: wrap;
   font-size: 11px;
-  color: #657582;
+  color: var(--muted);
   margin: 21px 0;
 }
 .seat-legend span {
@@ -682,7 +602,7 @@ footer {
   right: 28px;
   top: 20px;
   font-size: 10px;
-  color: #77848b;
+  color: var(--muted);
 }
 .seat-grid {
   display: grid;
@@ -713,9 +633,6 @@ footer {
   border-color: #e8ecec;
   color: #a2afb3;
 }
-.aisle {
-  grid-column: 3;
-}
 .trip-summary h3 {
   font-size: 14px;
   margin: 18px 0 7px;
@@ -729,8 +646,7 @@ footer {
   color: #516673;
   font-size: 13px;
 }
-.trip-summary hr,
-.fare-card hr {
+.trip-summary hr {
   border: 0;
   border-top: 1px solid #e6ddd1;
   margin: 20px 0;
@@ -740,10 +656,7 @@ footer {
   margin: 0 0 9px;
 }
 .checkout > header p {
-  color: #637584;
-}
-.passenger-card h2 {
-  font-size: 22px;
+  color: var(--muted);
 }
 .passenger {
   display: grid;
@@ -755,23 +668,6 @@ footer {
 }
 .passenger:last-child {
   border: 0;
-}
-.fare-card {
-  height: max-content;
-}
-.fare-card h2 {
-  font-size: 19px;
-}
-.fare-card > div {
-  display: flex;
-  justify-content: space-between;
-  font-size: 14px;
-  color: #5b6e78;
-  padding: 8px 0;
-}
-.fare-total {
-  color: #193348 !important;
-  font-size: 17px !important;
 }
 .form-error {
   color: #b93928 !important;
@@ -828,7 +724,7 @@ footer {
 }
 .auth-switch {
   font-size: 14px;
-  color: #647585;
+  color: var(--muted);
 }
 .auth-switch a {
   color: #d7642d;
@@ -846,7 +742,7 @@ footer {
   margin: 5px 0 14px;
 }
 .confirmation-hero > p:last-child {
-  color: #687783;
+  color: var(--muted);
 }
 .success-icon {
   display: grid;
@@ -887,7 +783,7 @@ footer {
 }
 .booking-group header p {
   font-size: 12px;
-  color: #78858e;
+  color: var(--muted);
   margin: 0;
 }
 .booking-group > header > strong {
@@ -901,15 +797,15 @@ footer {
   font-weight: 800;
   letter-spacing: 0.05em;
   background: #e0f2e9;
-  color: #17806a;
+  color: #0f6552;
 }
 .status.partially_cancelled {
   background: #fff0d7;
-  color: #9a6412;
+  color: #7d500b;
 }
 .status.cancelled {
   background: #f8e2df;
-  color: #b34535;
+  color: #9c3629;
 }
 .tickets {
   display: grid;
@@ -935,7 +831,7 @@ footer {
 }
 .ticket span {
   font-size: 12px;
-  color: #6d7d85;
+  color: var(--muted);
 }
 .danger-button {
   border: 1px solid #dc897d;
@@ -1000,9 +896,6 @@ footer {
     padding-top: 58px;
     min-height: 570px;
   }
-  .route-art {
-    min-height: 210px;
-  }
   .search-panel {
     margin: -34px 16px 0;
     padding: 19px;
@@ -1023,18 +916,8 @@ footer {
   .parsed-result {
     grid-column: auto;
   }
-  .trust-row {
-    margin: 56px 24px 0;
-    gap: 20px;
-    flex-wrap: wrap;
-  }
-  .trust-row a {
-    margin-left: 0;
-    width: 100%;
-  }
   .results-layout,
-  .detail-layout,
-  .checkout-layout {
+  .detail-layout {
     grid-template-columns: 1fr;
   }
   .filters {
@@ -1138,19 +1021,10 @@ footer {
   .passenger {
     grid-template-columns: 1fr;
   }
-  .seat-pill {
-    width: max-content;
-  }
   .confirmation-actions {
     display: grid;
   }
-  .route-art {
-    display: none;
-  }
   .hero {
     min-height: 360px;
-  }
-  .trust-row > div {
-    min-width: 120px;
   }
 }

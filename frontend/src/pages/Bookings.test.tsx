@@ -4,10 +4,10 @@ import { expect, it, vi } from 'vitest'
 import { client } from '../lib/api'
 import { apiError, renderApp } from '../test/render'
 import type { BookingGroup, CancellationQuote, Ticket } from '../types'
-import { MyBookingsPage } from './Bookings'
+import { ConfirmationPage, MyBookingsPage } from './Bookings'
 
 vi.mock('../lib/api', () => ({
-  client: { bookings: vi.fn(), cancel: vi.fn(), cancellationQuote: vi.fn() },
+  client: { booking: vi.fn(), bookings: vi.fn(), cancel: vi.fn(), cancellationQuote: vi.fn() },
 }))
 
 const ticket = (seatNumber: string) =>
@@ -55,3 +55,15 @@ it('keeps a failed cancellation inside its own dialog and refreshes the list', a
   const second = screen.getByRole('dialog', { name: 'Cancel seat 1B?' })
   expect(within(second).queryByRole('alert')).not.toBeInTheDocument()
 }, 20_000)
+
+it('does not call a cancelled booking reserved', async () => {
+  vi.mocked(client.booking).mockResolvedValue({
+    ...group,
+    status: 'CANCELLED',
+    tickets: [{ ...ticket('1A'), status: 'CANCELLED', refundAmount: 1450 }],
+  })
+  renderApp(<ConfirmationPage />)
+  expect(await screen.findByRole('heading', { name: 'These tickets are cancelled.' })).toBeInTheDocument()
+  expect(screen.queryByText('Your seats are reserved.')).not.toBeInTheDocument()
+  expect(screen.getByText(/Mock refund ₹1,450/)).toBeInTheDocument()
+})

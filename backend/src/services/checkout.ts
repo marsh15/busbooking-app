@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { Prisma, type PaymentAttempt, type PaymentAttemptStatus } from '@prisma/client'
 import { prisma } from '../data/prisma.js'
-import { inTransaction } from '../data/transaction.js'
+import { inTransaction, isRetryableConflict } from '../data/transaction.js'
 import { hydrateGroup } from './bookings.js'
 import { holdIsValid } from './holds.js'
 import { hasDeparted } from '../utils/ist.js'
@@ -215,12 +215,14 @@ async function openAttempt(
     })
     return attempt
   } catch (error) {
-    // A simultaneous request with the same key created it first.
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
-      return prisma.paymentAttempt.findUniqueOrThrow({
-        where: { userId_idempotencyKey: { userId, idempotencyKey } },
-      })
-    throw error
+    // A simultaneous request with the same key created it first. MySQL reports
+    // a duplicate key; TiDB can report a write conflict instead.
+    if (!isRetryableConflict(error)) throw error
+    const existing = await prisma.paymentAttempt.findUnique({
+      where: { userId_idempotencyKey: { userId, idempotencyKey } },
+    })
+    if (!existing) throw error
+    return existing
   }
 }
 

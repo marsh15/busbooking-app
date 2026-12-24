@@ -78,6 +78,16 @@ export async function createHold(userId: string, tripId: string, seatNumbers: st
     if (hasDeparted(trip))
       throw new ApiError(409, 'TRIP_DEPARTED', 'This trip has already departed. Please pick a later date.')
 
+    // One hold at a time per traveller. Writing to the same row makes two
+    // simultaneous requests collide; otherwise neither would see the other's
+    // hold and both would stay active. It is a write, not SELECT ... FOR UPDATE,
+    // because TiDB Cloud Starter rejects that statement.
+    const owner = await tx.user.updateMany({
+      where: { id: userId },
+      data: { holdVersion: { increment: 1 } },
+    })
+    if (!owner.count) throw new ApiError(401, 'UNAUTHENTICATED', 'Please sign in to continue.')
+
     // A fresh hold on the same trip replaces the traveller's previous one.
     const previous = await tx.seatHold.findMany({
       where: { userId, tripId, status: 'ACTIVE' },

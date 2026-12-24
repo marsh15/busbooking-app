@@ -3,9 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { client } from '../lib/api'
 import { getApiMessage } from '../lib/errors'
+import { formatDate, formatRupees } from '../lib/format'
+import { useTitle } from '../lib/navigation'
 import type { BookingGroup, Ticket } from '../types'
 
 export function ConfirmationPage() {
+  useTitle('Booking confirmation')
   const { bookingGroupId = '' } = useParams()
   const booking = useQuery({
     queryKey: ['booking', bookingGroupId],
@@ -30,14 +33,24 @@ export function ConfirmationPage() {
     )
   return (
     <main id="main-content" className="page-shell confirmation">
-      <section className="confirmation-hero">
-        <p className="success-icon">✓</p>
-        <p className="eyebrow">Booking confirmed</p>
-        <h1>Your seats are reserved.</h1>
-        <p>
-          Reference <strong>{booking.data.pnr}</strong> · Your payment was simulated successfully.
-        </p>
-      </section>
+      {booking.data.status === 'CANCELLED' ? (
+        <section className="confirmation-hero">
+          <p className="eyebrow">Booking cancelled</p>
+          <h1>These tickets are cancelled.</h1>
+          <p>
+            Reference <strong>{booking.data.pnr}</strong> · The refunds below are simulated.
+          </p>
+        </section>
+      ) : (
+        <section className="confirmation-hero">
+          <p className="success-icon">✓</p>
+          <p className="eyebrow">Booking confirmed</p>
+          <h1>Your seats are reserved.</h1>
+          <p>
+            Reference <strong>{booking.data.pnr}</strong> · Your payment was simulated successfully.
+          </p>
+        </section>
+      )}
       <BookingGroupCard group={booking.data} showCancel={false} />
       <div className="confirmation-actions">
         <Link className="primary inline" to="/my-bookings">
@@ -52,6 +65,7 @@ export function ConfirmationPage() {
 }
 
 export function MyBookingsPage() {
+  useTitle('My bookings')
   const [page, setPage] = useState(1)
   const bookings = useQuery({ queryKey: ['bookings', page], queryFn: () => client.bookings(page) })
   const pageCount = Math.ceil(
@@ -117,12 +131,16 @@ export function MyBookingsPage() {
 
 function BookingGroupCard({ group, showCancel }: { group: BookingGroup; showCancel: boolean }) {
   const [cancelling, setCancelling] = useState<Ticket | null>(null)
+  const [cancelledSeat, setCancelledSeat] = useState<string | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   return (
     <article className="booking-group">
       <header>
         <div>
           <span className={`status ${group.status.toLowerCase()}`}>{group.status.replaceAll('_', ' ')}</span>
-          <h2>{group.pnr}</h2>
+          <h2 ref={heading} tabIndex={-1}>
+            {group.pnr}
+          </h2>
           <p>
             Booked{' '}
             {new Date(group.createdAt).toLocaleDateString('en-IN', {
@@ -133,9 +151,7 @@ function BookingGroupCard({ group, showCancel }: { group: BookingGroup; showCanc
             })}
           </p>
         </div>
-        <strong>
-          ₹{group.tickets.reduce((total, ticket) => total + ticket.totalFare, 0).toLocaleString('en-IN')}
-        </strong>
+        <strong>{formatRupees(group.tickets.reduce((total, ticket) => total + ticket.totalFare, 0))}</strong>
       </header>
       <div className="tickets">
         {group.tickets.map((ticket) => (
@@ -145,14 +161,14 @@ function BookingGroupCard({ group, showCancel }: { group: BookingGroup; showCanc
                 {ticket.trip.route.source.name} → {ticket.trip.route.destination.name}
               </b>
               <span>
-                {ticket.trip.travelDate} · {ticket.trip.departureTime} · Seat {ticket.seatNumber}
+                {formatDate(ticket.trip.travelDate)} · {ticket.trip.departureTime} · Seat {ticket.seatNumber}
               </span>
             </div>
             <div>
               <b>{ticket.passengerName}</b>
               <span>
                 {ticket.status === 'CANCELLED'
-                  ? `Cancelled · Mock refund ₹${ticket.refundAmount}`
+                  ? `Cancelled · Mock refund ${formatRupees(ticket.refundAmount ?? 0)}`
                   : 'Active ticket'}
               </span>
             </div>
@@ -169,7 +185,21 @@ function BookingGroupCard({ group, showCancel }: { group: BookingGroup; showCanc
           </div>
         ))}
       </div>
-      {cancelling && <CancelTicketDialog ticket={cancelling} onClose={() => setCancelling(null)} />}
+      <p className="sr-only" role="status">
+        {cancelledSeat && `The ticket for seat ${cancelledSeat} is cancelled.`}
+      </p>
+      {cancelling && (
+        <CancelTicketDialog
+          ticket={cancelling}
+          onClose={(cancelled) => {
+            setCancelling(null)
+            if (!cancelled) return
+            // The button that opened the dialog is about to disappear.
+            setCancelledSeat(cancelling.seatNumber)
+            heading.current?.focus()
+          }}
+        />
+      )}
     </article>
   )
 }
@@ -179,7 +209,7 @@ function BookingGroupCard({ group, showCancel }: { group: BookingGroup; showCanc
  * next one. The native modal dialog traps focus, closes on Escape and returns
  * focus to the button that opened it.
  */
-function CancelTicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
+function CancelTicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: (cancelled: boolean) => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const queryClient = useQueryClient()
   useEffect(() => {
@@ -187,6 +217,7 @@ function CancelTicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () =
     if (!dialog?.open) dialog?.showModal()
   }, [])
   const close = () => dialogRef.current?.close()
+  const cancelled = useRef(false)
 
   // The quote comes from the server — the same calculation the cancellation
   // commit re-runs, so the numbers cannot drift from the operator policy.
@@ -200,6 +231,7 @@ function CancelTicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () =
     mutationFn: () => client.cancel(ticket.id),
     onSuccess: (updated) => {
       queryClient.setQueryData(['booking', updated.id], updated)
+      cancelled.current = true
       close()
     },
     // On failure too: a refusal means this list is out of date.
@@ -212,7 +244,7 @@ function CancelTicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () =
       className="modal"
       aria-labelledby="cancel-title"
       aria-describedby="cancel-description"
-      onClose={onClose}
+      onClose={() => onClose(cancelled.current)}
       onClick={(event) => {
         // The dialog's own box is fully covered by its content, so a click that
         // lands on the element itself was on the backdrop.
@@ -227,7 +259,7 @@ function CancelTicketDialog({ ticket, onClose }: { ticket: Ticket; onClose: () =
           {quote?.eligible && (
             <>
               <p>
-                Simulated refund of <strong>₹{quote.refundAmount.toLocaleString('en-IN')}</strong> (
+                Simulated refund of <strong>{formatRupees(quote.refundAmount)}</strong> (
                 {100 - quote.refundPercent}% fee) under the {quote.windowLabel} window.
               </p>
               <p className="muted">

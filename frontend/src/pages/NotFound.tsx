@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom'
+import { useTitle } from '../lib/navigation'
 
 export function NotFoundPage() {
+  useTitle('Page not found')
   return (
     <main id="main-content" className="page-shell not-found">
       <p className="error-code" aria-hidden="true">

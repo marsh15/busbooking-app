@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useForm, useFieldArray, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { client } from '../lib/api'
+import { z } from '../lib/zod'
 import { getApiCode, getApiMessage } from '../lib/errors'
+import { formatDate, formatRupees } from '../lib/format'
+import { useTitle } from '../lib/navigation'
 import { closingWindow, policyWindows } from '../lib/policy'
 import { useSelectedSeats, useSelection } from '../store'
 import type { SeatHold, TripDetail } from '../types'
@@ -60,7 +62,7 @@ const formatClock = (ms: number) => {
 /** Every checkout screen that is a message rather than the form. */
 function Notice({ title, children, busy }: { title: string; children: ReactNode; busy?: boolean }) {
   return (
-    <main id="main-content" className="page">
+    <main id="main-content" className="page-shell">
       <div className="empty-state" role={busy ? 'status' : undefined}>
         <h1>{title}</h1>
         {children}
@@ -86,6 +88,7 @@ function SeatMapLink({ trip, children }: { trip: TripDetail | undefined; childre
  * held; with it, the server-owned hold is restored, including after a refresh.
  */
 export function CheckoutPage() {
+  useTitle('Checkout')
   const { tripId = '' } = useParams()
   const [searchParams] = useSearchParams()
   const holdId = searchParams.get('hold')
@@ -267,17 +270,17 @@ function TravellerForm({
   // A payment already in flight decides the outcome, not the clock.
   if (status === 'RECONCILIATION_REQUIRED' || (remainingMs === 0 && !paying)) return <HoldEnded trip={trip} />
 
-  const total = (hold.farePerSeat * seats.length).toLocaleString('en-IN')
+  const total = formatRupees(hold.farePerSeat * seats.length)
   const heldSeats = seats.join(', ')
 
   return (
-    <main id="main-content" className="page checkout-page">
+    <main id="main-content" className="page-shell checkout-page">
       <header className="checkout-header">
         <div>
           <p className="eyebrow">{hold.trip.route}</p>
           <h1>Traveller details</h1>
           <p className="muted">
-            {hold.trip.busName} · {hold.trip.operator} · {hold.trip.travelDate} · departs{' '}
+            {hold.trip.busName} · {hold.trip.operator} · {formatDate(hold.trip.travelDate)} · departs{' '}
             {hold.trip.departureTime} IST
           </p>
         </div>
@@ -314,7 +317,11 @@ function TravellerForm({
                     autoComplete={index === 0 ? 'name' : 'off'}
                     aria-invalid={!!errors?.name}
                   />
-                  {errors?.name && <small className="form-error">{errors.name.message}</small>}
+                  {errors?.name && (
+                    <small className="form-error" role="alert">
+                      {errors.name.message}
+                    </small>
+                  )}
                 </label>
                 <label className="field">
                   <span>Age</span>
@@ -326,7 +333,11 @@ function TravellerForm({
                     inputMode="numeric"
                     aria-invalid={!!errors?.age}
                   />
-                  {errors?.age && <small className="form-error">{errors.age.message}</small>}
+                  {errors?.age && (
+                    <small className="form-error" role="alert">
+                      {errors.age.message}
+                    </small>
+                  )}
                 </label>
               </fieldset>
             )
@@ -381,12 +392,12 @@ function TravellerForm({
             <div>
               <dt>Seats ({seats.length})</dt>
               <dd>
-                {heldSeats} · ₹{hold.farePerSeat.toLocaleString('en-IN')} each
+                {heldSeats} · {formatRupees(hold.farePerSeat)} each
               </dd>
             </div>
             <div>
               <dt>Fare</dt>
-              <dd>₹{total}</dd>
+              <dd>{total}</dd>
             </div>
             <div>
               <dt>Processing</dt>
@@ -394,7 +405,7 @@ function TravellerForm({
             </div>
             <div className="total-row">
               <dt>Total</dt>
-              <dd>₹{total}</dd>
+              <dd>{total}</dd>
             </div>
           </dl>
           {trip?.policy && (

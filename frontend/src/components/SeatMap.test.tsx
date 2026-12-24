@@ -32,5 +32,6 @@ describe('SeatMap', () => {
     render(<SeatMap seats={seats} selected={['1A', '2A', '3A', '4A', '5A', '6A']} onChange={onChange} />)
     await userEvent.click(screen.getByRole('button', { name: 'Seat 7A, available' }))
     expect(onChange).not.toHaveBeenCalled()
+    expect(screen.getByText('6 selected, the most per booking')).toBeInTheDocument()
   })
 })

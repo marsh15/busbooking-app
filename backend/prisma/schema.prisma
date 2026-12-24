@@ -43,6 +43,8 @@ model User {
   passwordHash String
   isDemo Boolean @default(false)
   demoExpiresAt DateTime?
+  /// Raised by every new hold so that simultaneous holds conflict.
+  holdVersion Int @default(0)
   createdAt DateTime @default(now())
   bookingGroups BookingGroup[]
   bookings Booking[]

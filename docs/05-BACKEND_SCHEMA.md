@@ -5,9 +5,13 @@
 - `users`: account details and Argon2id password hash
 - `cities`: supported city names
 - `routes`: one-way source and destination city pairs
-- `buses`: operator-style bus profiles, amenities, AC state, and bus type
+- `operators`: fictional bus companies
+- `cancellation_policies`: versioned refund windows per operator
+- `buses`: bus profiles with operator, amenities, AC state, and bus type
 - `trips`: a bus operating on a route for a specific IST travel date/time
 - `seats`: seat layout and per-trip availability
+- `seat_holds`: a traveller's ten-minute claim on one to six seats, with the fare at that moment
+- `payment_attempts`: one simulated payment try per idempotency key, with its payload and outcome
 - `booking_groups`: one checkout and PNR-style booking reference
 - `bookings`: one ticket per booked seat and passenger
 
@@ -61,9 +65,11 @@
 - `POST /api/auth/logout`
 - `GET /api/auth/csrf`
 - `GET /api/auth/config`
+- `GET /api/auth/me`
 - `GET /api/routes/search`
 - `GET /api/buses`
 - `GET /api/buses/:id?tripId=`
+- `GET /api/buses/trip/:tripId`
 - `POST /api/auth/demo`
 - `POST /api/holds`
 - `GET /api/holds/:id`
@@ -71,6 +77,7 @@
 - `POST /api/checkouts/confirm` (with `Idempotency-Key` header)
 - `GET /api/checkouts/attempts/:id`
 - `GET /api/bookings/me`
+- `GET /api/bookings/group/:id`
 - `GET /api/bookings/:ticketId/cancellation-quote`
 - `PATCH /api/bookings/:ticketId/cancel`
 - `POST /api/ai/parse-search`

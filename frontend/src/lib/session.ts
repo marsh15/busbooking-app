@@ -6,7 +6,19 @@ import type { User } from '../types'
 const sessionKey = ['me']
 
 export function setSessionUser(queryClient: QueryClient, user: User | null) {
+  // A slow session check that started earlier must not overwrite this answer.
+  void queryClient.cancelQueries({ queryKey: sessionKey })
   queryClient.setQueryData(sessionKey, user)
+}
+
+// What an anonymous visitor may see too. Trip details are left out because they
+// mark the seats this traveller holds.
+const publicQueries = new Set<unknown>(['me', 'ready', 'config', 'routes', 'route', 'trips'])
+
+/** Signs out in this tab and drops everything the previous traveller could see. */
+export function endSession(queryClient: QueryClient) {
+  setSessionUser(queryClient, null)
+  queryClient.removeQueries({ predicate: (query) => !publicQueries.has(query.queryKey[0]) })
 }
 
 /**
@@ -34,10 +46,6 @@ export function useLogout() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: client.logout,
-    onSuccess: () => {
-      setSessionUser(queryClient, null)
-      // Drop everything the previous traveller could see.
-      queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== sessionKey[0] })
-    },
+    onSuccess: () => endSession(queryClient),
   })
 }

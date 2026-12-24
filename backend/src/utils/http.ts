@@ -19,6 +19,12 @@ export const asyncRoute =
     handler(request, response, next).catch(next)
   }
 
+/** Express and its body parser mark a caller's mistake with a 4xx `status`. */
+function clientErrorStatus(error: unknown) {
+  const status = error instanceof Error && 'status' in error ? error.status : undefined
+  return typeof status === 'number' && status >= 400 && status < 500 ? status : undefined
+}
+
 export function errorHandler(error: unknown, request: Request, response: Response, _next: NextFunction) {
   if (error instanceof SyntaxError && 'status' in error && error.status === 400)
     return response
@@ -36,6 +42,15 @@ export function errorHandler(error: unknown, request: Request, response: Respons
     return response
       .status(error.status)
       .json({ error: { code: error.code, message: error.message, details: error.details } })
+  const status = clientErrorStatus(error)
+  if (status === 413)
+    return response
+      .status(413)
+      .json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'The request body is too large.' } })
+  if (status)
+    return response
+      .status(status)
+      .json({ error: { code: 'BAD_REQUEST', message: 'The request could not be read.' } })
   logger.error('unhandled_request_error', {
     method: request.method,
     path: request.path,
