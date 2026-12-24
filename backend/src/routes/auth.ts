@@ -74,7 +74,12 @@ authRouter.post(
   asyncRoute(async (request, response) => {
     const input = authSchema.pick({ email: true, password: true }).parse(request.body)
     const user = await prisma.user.findUnique({ where: { email: input.email.toLowerCase() } })
-    if (!user || isRetiredDemoUser(user.id) || !(await argon2.verify(user.passwordHash, input.password)))
+    if (
+      !user ||
+      user.isDemo ||
+      isRetiredDemoUser(user.id) ||
+      !(await argon2.verify(user.passwordHash, input.password))
+    )
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect.')
     issueSession(response, user.id)
     response.json({ data: { user: publicUser(user) } })
@@ -96,7 +101,9 @@ authRouter.post(
       data: {
         name: 'Demo Traveller',
         email: `demo-${randomUUID().slice(0, 8)}@demo.voyagebus.in`,
-        passwordHash: await argon2.hash(randomBytes(24).toString('hex'), { type: argon2.argon2id }),
+        // No password exists, and login refuses demo accounts. Hashing a random
+        // one only made visitors wait, most of all on a small server.
+        passwordHash: 'none',
         isDemo: true,
         demoExpiresAt,
       },
