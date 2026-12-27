@@ -79,7 +79,7 @@ The integration suite writes to whichever database `DATABASE_URL` names. It clea
 
 The browser suite starts three demo sessions, and the API allows eight per visitor every 15 minutes. If sign-in fails with "Too many demo sessions" after repeated runs, restart the local API.
 
-CI runs all of the above on every push with a fresh MySQL service container.
+CI runs all of the above on every pull request and every push to main with a fresh MySQL service container.
 
 ## Deployment
 
